@@ -1,5 +1,6 @@
 using System.IO;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using Sweeply.Core;
 
@@ -82,8 +83,8 @@ public sealed class FakeApp : IDisposable
         Write(P(@"AppData\LocalLow\Lumen Labs\Lumen Notes\log.txt"), "log");
         Write(Local($@"Temp\LumenNotes-Setup-{ProductCode.Trim('{', '}')}\setup.log"), "setup");
         Write(Local(@"LumenUpdater\updater.ini"), "u");                           // 이름만 비슷
-        Write(Roaming(@"Microsoft\Windows\Start Menu\Programs\Lumen Notes.lnk"), "lnk");
-        Write(P(@"Desktop\Lumen Notes.lnk"), "lnk");
+        MakeShortcut(Roaming(@"Microsoft\Windows\Start Menu\Programs\Lumen Notes.lnk"), MainExe);
+        MakeShortcut(P(@"Desktop\Lumen Notes.lnk"), MainExe);
         Write(P(@"Desktop\내 문서.txt"), "keep");                                  // 바탕 화면의 사용자 파일
         Write(P(@"Documents\keep.txt"), "keep");
         Write(P(@"OneDrive\Lumen Notes\note.md"), "cloud");                        // 동기화 폴더 — 절대 후보가 아님
@@ -164,6 +165,50 @@ public sealed class FakeApp : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, content);
         return path;
+    }
+
+    public static void MakeShortcut(string path, string target)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var link = (IShellLinkW)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046"))!)!;
+        try
+        {
+            link.SetPath(target);
+            ((IPersistFile)link).Save(path, true);
+        }
+        finally { Marshal.FinalReleaseComObject(link); }
+    }
+
+    [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellLinkW
+    {
+        void GetPath(nint pszFile, int cch, nint pfd, uint fFlags);
+        void GetIDList(out nint ppidl);
+        void SetIDList(nint pidl);
+        void GetDescription(nint pszName, int cch);
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+        void GetWorkingDirectory(nint pszDir, int cch);
+        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string pszDir);
+        void GetArguments(nint pszArgs, int cch);
+        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string pszArgs);
+        void GetHotkey(out short pwHotkey);
+        void SetHotkey(short wHotkey);
+        void GetShowCmd(out int piShowCmd);
+        void SetShowCmd(int iShowCmd);
+        void GetIconLocation(nint pszIconPath, int cch, out int piIcon);
+        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string pszIconPath, int iIcon);
+        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, uint dwReserved);
+        void Resolve(nint hwnd, uint fFlags);
+        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
+    }
+
+    [ComImport, Guid("0000010b-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IPersistFile
+    {
+        void GetClassID(out Guid pClassID);
+        [PreserveSig] int IsDirty();
+        void Load([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, uint dwMode);
+        void Save([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, [MarshalAs(UnmanagedType.Bool)] bool fRemember);
     }
 
     public static void Junction(string link, string target)

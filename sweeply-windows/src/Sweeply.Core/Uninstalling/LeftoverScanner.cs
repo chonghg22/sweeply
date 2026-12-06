@@ -14,8 +14,8 @@ namespace Sweeply.Core;
 ///   관리자 영역(Program Files · ProgramData · 모든 사용자 시작 메뉴 · 공용 바탕 화면)도 같은 규칙.</item>
 /// <item>레지스트리: <c>Software\&lt;게시자&gt;\&lt;앱&gt;</c> · <c>Software\&lt;앱&gt;</c>, 남은 Uninstall 키, 실행 파일이 원래 설치 폴더인
 ///   <c>Classes\&lt;프로토콜&gt;</c>(사용자). HKLM(64 · 32비트)은 관리자 필요. 모든 키는 <see cref="RegistryRules"/> 허용 목록을 통과해야 한다.</item>
-/// <item>확신도: 정확히 일치(기본 선택) · 이름만 비슷(기본 해제) · 함께 쓰는 곳(기본 해제 + 경고). 다른 설치된 앱의 이름과 같은 곳은 아예 빼고,
-///   다른 앱의 설치 폴더를 품는 곳은 함께 쓰는 곳으로 낮춘다.</item>
+/// <item>확신도: 정확히 일치(기본 선택) · 이름만 비슷(기본 해제) · 함께 쓰는 곳(기본 해제 + 경고).
+///   다른 설치와 이름이나 설치 경로가 겹치는 항목은 함께 쓰는 곳으로 표시한다.</item>
 /// <item>정션 · 링크 · 클라우드 동기화 폴더 · 보호 폴더는 들어가지 않고 "건너뜀"으로 적는다(<see cref="PathGuard"/>로 검사).</item>
 /// </list>
 /// 같은 질의로 다시 찾으면 같은 ID가 나온다 — 정리(<see cref="Cleaner.CleanLeftovers"/>)와 UAC 도우미가 이것으로 고른 항목을 다시 확인한다.
@@ -77,7 +77,7 @@ public sealed partial class LeftoverScanner
 
     /// <summary>
     /// 앱이 아직 설치돼 있는지. Win32: 그 Uninstall 키가 있고 제거 프로그램 파일이 아직 있으면(또는 MSI 제품이 아직 등록돼 있으면) 설치됨.
-    /// 키가 없거나 키만 남고 제거 프로그램이 없으면 제거됨. 같은 이름 · 게시자의 다른 키가 제거 가능한 상태로 있어도 설치됨.
+    /// 키가 없거나 키만 남고 제거 프로그램이 없으면 제거됨. 다른 키로 등록된 같은 이름의 앱은 별개의 설치다.
     /// MSIX: 같은 패밀리 이름의 패키지가 있으면 설치됨.
     /// </summary>
     public RemovalVerdict Presence(AppIdentity app, AppInventoryResult inventory)
@@ -88,15 +88,7 @@ public sealed partial class LeftoverScanner
                 ? RemovalVerdict.stillInstalled : RemovalVerdict.removed;
         if (app.KeyName is { Length: > 0 } key && AppInventory.ReadOne(_env.Registry, app.Source, key) is { } rec && IsAlive(rec))
             return RemovalVerdict.stillInstalled;
-        foreach (var a in inventory.Apps)
-        {
-            if (a.Source == AppSource.msix) continue;
-            bool same = string.Equals(a.Name, app.Name, StringComparison.OrdinalIgnoreCase)
-                        && string.Equals(a.Publisher ?? "", app.Publisher ?? "", StringComparison.OrdinalIgnoreCase);
-            bool sameCode = app.ProductCode is not null && string.Equals(a.ProductCode, app.ProductCode, StringComparison.OrdinalIgnoreCase);
-            if ((same || sameCode) && a.IsRemovable && (a.UninstallKind != UninstallKind.msiexec || MsiInstalled(a.ProductCode)))
-                return RemovalVerdict.stillInstalled;
-        }
+        if (app.ProductCode is { } code && MsiInstalled(code)) return RemovalVerdict.stillInstalled;
         return RemovalVerdict.removed;
     }
 
@@ -145,19 +137,26 @@ public sealed partial class LeftoverScanner
             NameKeys = AppNames.NameKeys(app.Name, app.Publisher);
             PublisherKeys = AppNames.PublisherKeys(app.Publisher);
             ProductCodeCompact = app.ProductCode is { } pc ? AppNames.Compact(pc) : null;
-            InstallLocation = app.InstallLocation is { } il && PathSyntax.TryNormalize(il.Trim().Trim('"'), out var n, out _) && n.Length > 3 ? n : null;
-            foreach (var a in inventory.Apps)
-            {
-                bool self = (app.KeyName is not null && string.Equals(a.KeyName, app.KeyName, StringComparison.OrdinalIgnoreCase) && a.Source == app.Source)
-                            || (app.PackageFamilyName is not null && string.Equals(a.PackageFamilyName, app.PackageFamilyName, StringComparison.OrdinalIgnoreCase))
-                            || (string.Equals(a.Name, app.Name, StringComparison.OrdinalIgnoreCase)
-                                && string.Equals(a.Publisher ?? "", app.Publisher ?? "", StringComparison.OrdinalIgnoreCase));
-                if (self) continue;
-                string? inst = a.InstallLocation is { } ai && PathSyntax.TryNormalize(ai, out var an, out _) && an.Length > 3 ? an : null;
-                Others.Add((AppNames.NameKeys(a.Name, a.Publisher), inst, a.Name, AppNames.PublisherKeys(a.Publisher)));
-            }
             UserGuard = owner._env.FileGuard(admin: false);
             AdminGuard = owner._env.FileGuard(admin: true);
+            foreach (var a in inventory.Apps)
+            {
+                if (a.Source == AppSource.msix && app.Source == a.Source && app.PackageFamilyName is not null
+                    && string.Equals(a.PackageFamilyName, app.PackageFamilyName, StringComparison.OrdinalIgnoreCase)) continue;
+                AddOther(a.Source, a.KeyName, a.Name, a.Publisher, a.InstallLocation);
+            }
+            foreach (var r in inventory.UninstallRecords)
+                AddOther(r.Source, r.KeyName, r.DisplayName ?? r.KeyName, r.Publisher, r.InstallLocation);
+            InstallLocation = owner.ValidateInstallLocation(this);
+        }
+
+        private void AddOther(AppSource source, string? key, string name, string? publisher, string? location)
+        {
+            if (source != AppSource.msix && source == App.Source && App.KeyName is not null
+                && string.Equals(key, App.KeyName, StringComparison.OrdinalIgnoreCase)) return;
+            string? install = location is not null && PathSyntax.TryNormalize(location.Trim().Trim('"'), out var path, out _)
+                && path.Length > 3 && !Owner._env.Roots.Any(r => string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase)) ? path : null;
+            Others.Add((AppNames.NameKeys(name, publisher), install, name, AppNames.PublisherKeys(publisher)));
         }
 
         public void Skip(string display, string reason)
@@ -169,9 +168,15 @@ public sealed partial class LeftoverScanner
         public string? OtherAppNamed(string compact)
         {
             foreach (var o in Others)
-                if (o.Names.Contains(compact) && !NameKeys.Contains(compact)) return o.Display;
+                if (o.Names.Contains(compact)) return o.Display;
             return null;
         }
+
+        public string? OtherAppAt(string path) =>
+            Others.FirstOrDefault(o => o.Install is { } dir && PathSyntax.IsSameOrUnder(path, dir)).Display;
+
+        public bool IsFullAppName(string compact) =>
+            compact == AppNames.Compact(App.Name) || compact == AppNames.Compact(AppNames.CleanName(App.Name));
 
         public IEnumerable<string> SamePublisherApps() =>
             PublisherKeys.Count == 0 ? [] : Others.Where(o => o.Publishers.Any(PublisherKeys.Contains)).Select(o => o.Display).Distinct();
@@ -207,7 +212,7 @@ public sealed partial class LeftoverScanner
             // 다른 앱의 설치 폴더를 품고 있으면 함께 쓰는 곳으로 낮춘다
             foreach (var o in Others)
             {
-                if (o.Install is not null && PathSyntax.IsSameOrUnder(o.Install, c.Location))
+                if (o.Install is not null && (PathSyntax.IsSameOrUnder(o.Install, c.Location) || PathSyntax.IsSameOrUnder(c.Location, o.Install)))
                 {
                     c = c with { Confidence = LeftoverConfidence.shared, Warning = $"{o.Display}이(가) 이 안에 설치돼 있어요" };
                     break;
@@ -334,7 +339,7 @@ public sealed partial class LeftoverScanner
                 if (ctx.NameKeys.Contains(gc))
                 {
                     AddFile(ctx, root, g, gd, LeftoverConfidence.exact, "게시자 \\ 앱 이름 일치" + Flavor(root));
-                    mine.Add(g);
+                    if (ctx.OtherAppNamed(gc) is null && ctx.IsFullAppName(gc)) mine.Add(g);
                 }
                 else if (ctx.OtherAppNamed(gc) is { } other)
                 {
@@ -368,45 +373,46 @@ public sealed partial class LeftoverScanner
         if (c.IsReparsePoint) return;
         if (c.IsDirectory)
         {
-            if (ctx.NameKeys.Contains(cc))
-                AddFile(ctx, root, c, display, LeftoverConfidence.exact, "바로가기 폴더 · 앱 이름 일치", kind: LeftoverKind.folder);
-            else if (ctx.PublisherKeys.Contains(cc))
+            if (ctx.NameKeys.Contains(cc) || ctx.PublisherKeys.Contains(cc))
             {
                 var inner = FileWalker.Children(c.FullPath) ?? [];
-                bool allMine = inner.Count > 0 && inner.All(g => IsMyShortcut(ctx, g) != null);
-                if (allMine) AddFile(ctx, root, c, display, LeftoverConfidence.exact, "바로가기 폴더 · 게시자 이름(이 앱 바로가기만 들어 있음)", kind: LeftoverKind.folder);
+                var links = inner.Select(g => (Entry: g, Match: MatchShortcut(ctx, g))).ToList();
+                bool allMine = links.Count > 0 && links.All(g => g.Match?.Confidence == LeftoverConfidence.exact);
+                if (allMine) AddFile(ctx, root, c, display, LeftoverConfidence.exact, "바로가기 폴더 · 이 앱의 바로가기만 들어 있음", kind: LeftoverKind.folder);
                 else
                 {
-                    foreach (var g in inner)
-                        if (IsMyShortcut(ctx, g) is { } why) AddFile(ctx, root, g, display + "\\" + g.Name, LeftoverConfidence.exact, why, kind: LeftoverKind.shortcut);
-                    AddFile(ctx, root, c, display, LeftoverConfidence.shared, "바로가기 폴더 · 게시자 이름", "다른 앱의 바로가기도 들어 있어요", LeftoverKind.folder);
+                    foreach (var (link, linkMatch) in links)
+                        if (linkMatch is { } m) AddFile(ctx, root, link, display + "\\" + link.Name, m.Confidence, m.Reason, kind: LeftoverKind.shortcut);
+                    if (links.Any(g => g.Match is not null) || ctx.NameKeys.Contains(cc))
+                        AddFile(ctx, root, c, display, LeftoverConfidence.shared, "바로가기 폴더", "다른 앱의 바로가기도 들어 있을 수 있어요", LeftoverKind.folder);
                 }
             }
             return;
         }
-        if (IsMyShortcut(ctx, c) is { } reason)
-            AddFile(ctx, root, c, display, LeftoverConfidence.exact, reason, kind: LeftoverKind.shortcut);
-        else if (IsShortcutFile(c.Name) && AppNames.IsSimilar(AppNames.Compact(Path.GetFileNameWithoutExtension(c.Name)), ctx.App.Name, ctx.NameKeys))
-            AddFile(ctx, root, c, display, LeftoverConfidence.nameOnly, "바로가기 · 이름만 비슷", kind: LeftoverKind.shortcut);
+        if (MatchShortcut(ctx, c) is { } match)
+            AddFile(ctx, root, c, display, match.Confidence, match.Reason, kind: LeftoverKind.shortcut);
     }
 
     private static bool IsShortcutFile(string name) =>
         name.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".url", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>이 앱의 바로가기이면 이유: 이름이 앱 이름이거나, 대상이 원래 설치 폴더 안이고 이제 없음.</summary>
-    private static string? IsMyShortcut(Context ctx, WalkEntry f)
+    private static (LeftoverConfidence Confidence, string Reason)? MatchShortcut(Context ctx, WalkEntry f)
     {
         if (f.IsDirectory || f.IsReparsePoint || f.IsCloudOrOffline || !IsShortcutFile(f.Name)) return null;
         string bare = AppNames.Compact(Path.GetFileNameWithoutExtension(f.Name));
         string? target = f.Name.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ? ShortcutTarget.Read(f.FullPath) : null;
-        if (target is not null && ctx.InstallLocation is { } il && PathSyntax.IsSameOrUnder(target, il))
-            return FileWalker.Stat(target) is null ? "대상이 원래 설치 폴더 · 이제 없음" : "대상이 원래 설치 폴더";
-        if (ctx.NameKeys.Contains(bare))
+        if (target is not null)
         {
-            // 대상이 다른 설치된 앱의 폴더면 그 앱 바로가기다
-            if (target is not null && ctx.Others.Any(o => o.Install is not null && PathSyntax.IsSameOrUnder(target, o.Install))) return null;
-            return target is not null && FileWalker.Stat(target) is null ? "바로가기 이름 일치 · 대상이 이제 없음" : "바로가기 이름 일치";
+            if (ctx.OtherAppAt(target) is not null) return null;
+            if (ctx.InstallLocation is { } il && PathSyntax.IsStrictlyUnder(target, il))
+                return (LeftoverConfidence.exact, "대상이 원래 설치 폴더 안에 있음");
+            if (ctx.InstallLocation is not null) return null;
         }
+        if (ctx.NameKeys.Contains(bare))
+            return (LeftoverConfidence.nameOnly, "바로가기 이름 일치 · 설치 경로를 확인할 수 없음");
+        if (AppNames.IsSimilar(bare, ctx.App.Name, ctx.NameKeys))
+            return (LeftoverConfidence.nameOnly, "바로가기 · 이름만 비슷");
         return null;
     }
 
@@ -422,44 +428,66 @@ public sealed partial class LeftoverScanner
     {
         if (!PathSyntax.TryNormalize(e.FullPath, out var path, out _)) return;
         if (e.IsReparsePoint) { ctx.Skip(display, "정션 · 링크라 따라가지 않음"); return; }
-        if (ctx.OtherAppNamed(AppNames.Compact(Path.GetFileNameWithoutExtension(e.Name))) is { } other && confidence != LeftoverConfidence.shared)
-        {
-            ctx.Skip(display, $"다른 설치된 앱({other})의 것");
-            return;
-        }
+        string leaf = AppNames.Compact(kind == LeftoverKind.shortcut ? Path.GetFileNameWithoutExtension(e.Name) : e.Name);
+        if (!ApplyNameEvidence(ctx, leaf, display, ref confidence, ref warning)) return;
         ctx.Add(new Candidate(kind ?? (e.IsDirectory ? LeftoverKind.folder : LeftoverKind.file), path, display, confidence,
             root.RequiresAdmin, root.RequiresAdmin && root.Display.Contains("ProgramData", StringComparison.OrdinalIgnoreCase) && confidence == LeftoverConfidence.exact
                 ? reason + " · 모든 사용자 공용 데이터(다른 사용자 계정도 쓸 수 있어요)" : reason, warning));
     }
 
-    /// <summary>원래 설치 폴더가 남아 있으면: 루트 아래 한두 단계이고 끝 이름에 앱 이름(또는 1단계면 게시자 이름)이 들어 있을 때만.</summary>
+    private static bool ApplyNameEvidence(Context ctx, string leaf, string display, ref LeftoverConfidence confidence, ref string? warning)
+    {
+        if (ctx.OtherAppNamed(leaf) is { } other)
+        {
+            if (!ctx.NameKeys.Contains(leaf))
+            {
+                ctx.Skip(display, $"다른 설치된 앱({other})의 것");
+                return false;
+            }
+            confidence = LeftoverConfidence.shared;
+            warning = $"같은 이름의 {other}이(가) 아직 설치돼 있어요";
+        }
+        else if (confidence == LeftoverConfidence.exact && ctx.NameKeys.Contains(leaf) && !ctx.IsFullAppName(leaf))
+            confidence = LeftoverConfidence.nameOnly;
+        return true;
+    }
+
     private void ScanInstallLocation(Context ctx)
     {
-        if (ctx.InstallLocation is not { } il) return;
+        if (ctx.InstallLocation is not { } il || _env.RootOf(il) is not { } root) return;
+        if (root.RequiresAdmin ? !ctx.Options.IncludeAdmin : !ctx.Options.IncludeUser) return;
         if (FileWalker.Stat(il) is not { IsDirectory: true } st) return;
+        AddFile(ctx, root, st, _env.Display(il), LeftoverConfidence.exact, "원래 설치 폴더에 남은 것(InstallLocation)");
+    }
+
+    private string? ValidateInstallLocation(Context ctx)
+    {
+        if (ctx.App.InstallLocation is not { } hint || !PathSyntax.TryNormalize(hint.Trim().Trim('"'), out var il, out _)) return null;
         var root = _env.RootOf(il);
         string display = _env.Display(il);
         if (root is null || root.Kind != LeftoverRootKind.Data)
         {
             ctx.Skip(display, "원래 설치 폴더가 정해진 곳(AppData · Program Files) 밖이라 건너뜀");
-            return;
+            return null;
         }
-        if (root.RequiresAdmin ? !ctx.Options.IncludeAdmin : !ctx.Options.IncludeUser) return;
         var rel = il[(root.Path.Length + 1)..].Split('\\');
         string leaf = AppNames.Compact(rel[^1]);
-        // 끝 이름에 앱 이름이 있어야 한다(게시자 폴더 전체는 위의 공용 판정에 맡긴다)
-        bool nameOk = ctx.NameKeys.Any(k => leaf.Contains(k, StringComparison.Ordinal));
+        bool nameOk = ctx.IsFullAppName(AppNames.Compact(AppNames.CleanName(rel[^1])))
+            && (ctx.IsFullAppName(leaf) || ctx.OtherAppNamed(leaf) is null);
         if (rel.Length > 2 || !nameOk || rel.Any(p => AppNames.NeverMatch.Contains(AppNames.Compact(p))))
         {
             ctx.Skip(display, "원래 설치 폴더 이름이 앱 이름과 맞지 않아 건너뜀");
-            return;
+            return null;
         }
         if (rel.Length == 2 && !ctx.PublisherKeys.Contains(AppNames.Compact(rel[0])) && !ctx.NameKeys.Contains(AppNames.Compact(rel[0])))
         {
             ctx.Skip(display, "원래 설치 폴더의 상위 폴더가 게시자 이름과 맞지 않아 건너뜀");
-            return;
+            return null;
         }
-        AddFile(ctx, root, st, root.Display + il[root.Path.Length..], LeftoverConfidence.exact, "원래 설치 폴더에 남은 것(InstallLocation)");
+        var check = (root.RequiresAdmin ? ctx.AdminGuard : ctx.UserGuard).Check(il);
+        if ((check.Ok && check.Kind == GuardedKind.Directory) || check.Rejection == PathRejection.NotFound) return il;
+        ctx.Skip(display, check.Ok ? "원래 설치 경로가 폴더가 아님" : check.Rejection.Describe());
+        return null;
     }
 
     // ---- 레지스트리 ----
@@ -475,7 +503,7 @@ public sealed partial class LeftoverScanner
             var baseLoc = roots.Of(scope, prefix.TrimEnd('\\'));
             using var h = RegistryNative.OpenNoFollow(baseLoc.Hive, baseLoc.SubKey, out _);
             if (h is null) continue;
-            foreach (var name in RegistryNative.SubKeyNames(h))
+            foreach (var name in RegistryNative.SubKeyNames(h) ?? [])
             {
                 if (RegistryRules.DeniedTopLevel.Contains(name)) continue;
                 string cn = AppNames.Compact(name);
@@ -492,7 +520,14 @@ public sealed partial class LeftoverScanner
         {
             bool wanted = u.Scope == RegistryScope.User ? ctx.Options.IncludeUser : ctx.Options.IncludeAdmin;
             var rec = AppInventory.ReadOne(roots, ctx.App.Source, key);
-            if (wanted && rec is not null && !IsAlive(rec))
+            if (wanted && rec is { SystemComponent: not 1 } && string.IsNullOrEmpty(rec.ParentKeyName)
+                && !string.IsNullOrWhiteSpace(rec.UninstallString)
+                && string.Equals(rec.DisplayName?.Trim(), ctx.App.Name, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(rec.Publisher?.Trim() ?? "", ctx.App.Publisher ?? "", StringComparison.OrdinalIgnoreCase)
+                && (ctx.App.Version is null || string.Equals(rec.DisplayVersion?.Trim(), ctx.App.Version, StringComparison.OrdinalIgnoreCase))
+                && (ctx.App.ProductCode is null || string.Equals(AppInventory.ProductCodeOf(rec.KeyName, rec.UninstallString),
+                    ctx.App.ProductCode, StringComparison.OrdinalIgnoreCase))
+                && !IsAlive(rec))
                 AddKey(ctx, u, LeftoverConfidence.exact, ctx.App.ProductCode is not null ? "제품 코드 일치 · 제거 뒤에도 남은 Uninstall 키" : "제거 뒤에도 남은 Uninstall 키");
         }
         if (ctx.Options.IncludeUser) ScanClasses(ctx);
@@ -502,14 +537,18 @@ public sealed partial class LeftoverScanner
     {
         using var h = RegistryNative.OpenNoFollow(pub.Hive, pub.SubKey, out _);
         if (h is null || RegistryNative.IsLink(h)) return;
-        var subs = RegistryNative.SubKeyNames(h);
+        if (RegistryNative.SubKeyNames(h) is not { } subs) return;
         var (_, values) = RegistryNative.Counts(h);
         var mine = new List<string>();
         foreach (var s in subs)
         {
             string sc = AppNames.Compact(s);
             var loc = _env.Registry.Of(pub.Scope, pub.Relative + "\\" + s);
-            if (ctx.NameKeys.Contains(sc)) { AddKey(ctx, loc, LeftoverConfidence.exact, "게시자 \\ 앱 이름 일치"); mine.Add(s); }
+            if (ctx.NameKeys.Contains(sc))
+            {
+                AddKey(ctx, loc, LeftoverConfidence.exact, "게시자 \\ 앱 이름 일치");
+                if (ctx.OtherAppNamed(sc) is null && ctx.IsFullAppName(sc)) mine.Add(s);
+            }
             else if (AppNames.IsSimilar(sc, ctx.App.Name, ctx.NameKeys) && ctx.OtherAppNamed(sc) is null)
                 AddKey(ctx, loc, LeftoverConfidence.nameOnly, "게시자 키 안 · 이름만 비슷");
         }
@@ -527,20 +566,25 @@ public sealed partial class LeftoverScanner
     private void ScanClasses(Context ctx)
     {
         if (ctx.InstallLocation is not { } il) return;
-        var classes = _env.Registry.User("Classes");
+        if (_env.Registry.AccessPath(_env.Registry.User("Classes")) is not { } classes
+            || RegistryNative.CheckPath(classes.Hive, classes.SubKey) is not null) return;
         using var h = RegistryNative.OpenNoFollow(classes.Hive, classes.SubKey, out _);
         if (h is null) return;
-        foreach (var name in RegistryNative.SubKeyNames(h))
+        foreach (var name in RegistryNative.SubKeyNames(h) ?? [])
         {
-            if (name.StartsWith('.') || RegistryRules.DeniedClasses.Contains(name)) continue;
-            using var cmd = RegistryNative.OpenChildNoFollow(h, name + @"\shell\open\command", out _);
-            if (cmd is null) continue;
+            var location = _env.Registry.User("Classes\\" + name);
+            if (!RegistryRules.IsAllowed(location)) continue;
+            var commandPath = classes.SubKey + "\\" + name + @"\shell\open\command";
+            if (RegistryNative.CheckPath(classes.Hive, commandPath) is not null) continue;
+            using var cmd = RegistryNative.OpenNoFollow(classes.Hive, commandPath, out _);
+            if (cmd is null || RegistryNative.IsLink(cmd)) continue;
             var command = RegistryNative.StringValue(cmd, null);
             if (command is null) continue;
             var args = Win32.SplitCommandLine(Environment.ExpandEnvironmentVariables(command));
             if (args.Length == 0 || !PathSyntax.TryNormalize(args[0], out var exe, out _)) continue;
-            if (!PathSyntax.IsSameOrUnder(exe, il)) continue;
-            AddKey(ctx, _env.Registry.User("Classes\\" + name), LeftoverConfidence.exact, "링크 프로토콜 · 실행 파일이 원래 설치 폴더");
+            if (!exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || !PathSyntax.IsStrictlyUnder(exe, il)
+                || ctx.OtherAppAt(exe) is not null) continue;
+            AddKey(ctx, location, LeftoverConfidence.exact, "링크 프로토콜 · 실행 파일이 원래 설치 폴더");
         }
     }
 
@@ -551,13 +595,14 @@ public sealed partial class LeftoverScanner
             ctx.Skip(loc.Display, denied);
             return;
         }
-        if (RegistryNative.CheckPath(loc.Hive, loc.SubKey) is { } bad)
+        if (_env.Registry.AccessPath(loc) is not { } access) return;
+        if (RegistryNative.CheckPath(access.Hive, access.SubKey) is { } bad)
         {
             if (bad != "키가 없음") ctx.Skip(loc.Display, bad);
             return;
         }
         int count = 0;
-        using (var h = RegistryNative.OpenNoFollow(loc.Hive, loc.SubKey, out _))
+        using (var h = RegistryNative.OpenNoFollow(access.Hive, access.SubKey, out _))
         {
             if (h is null) return;
             var tree = RegistryNative.ReadTree(h, loc.SubKey, out var failure);
@@ -569,11 +614,7 @@ public sealed partial class LeftoverScanner
             count = RegistryNative.CountEntries(tree);
         }
         string leaf = AppNames.Compact(loc.Relative.Split('\\')[^1]);
-        if (confidence != LeftoverConfidence.shared && ctx.OtherAppNamed(leaf) is { } other)
-        {
-            ctx.Skip(loc.Display, $"다른 설치된 앱({other})의 것");
-            return;
-        }
+        if (!ApplyNameEvidence(ctx, leaf, loc.Display, ref confidence, ref warning)) return;
         ctx.Add(new Candidate(LeftoverKind.registryKey, loc.FullPath, loc.Display, confidence, loc.Scope == RegistryScope.Machine,
             $"{reason} · 값 {count}개", warning, count));
     }

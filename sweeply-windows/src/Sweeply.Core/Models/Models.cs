@@ -215,4 +215,5 @@ public sealed record AppInventoryResult
     public required DateTimeOffset ScannedAt { get; init; }
     public required IReadOnlyList<AppEntry> Apps { get; init; }
     public IReadOnlyList<string> Errors { get; init; } = [];
+    internal IReadOnlyList<UninstallRecord> UninstallRecords { get; init; } = [];
 }

@@ -123,7 +123,7 @@ public sealed class UninstallViewModel : INotifyPropertyChanged
 
     public async Task StartUninstallAsync()
     {
-        if (Plan is not { CanRun: true } plan || Selected is null) return;
+        if (OpenDialog != Dialog.ConfirmUninstall || Plan is not { CanRun: true } plan || Selected is null) return;
         OpenDialog = Dialog.None;
         Target = Selected;
         TargetPlan = plan;
@@ -194,7 +194,7 @@ public sealed class UninstallViewModel : INotifyPropertyChanged
 
     public async Task ConfirmCleanAsync()
     {
-        if (Scan is null) return;
+        if (OpenDialog != Dialog.ConfirmClean || Scan is null || Stage != UninstallStage.Leftovers) return;
         OpenDialog = Dialog.None;
         Stage = UninstallStage.Cleaning;
         Notify();

@@ -18,6 +18,7 @@ public sealed partial class Cleaner
     private static string? BackupAndDeleteKeys(LeftoverEnvironment env, List<LeftoverItem> keys, string appName, List<LeftoverOutcome> outcomes)
     {
         var ready = new List<(LeftoverItem Item, RegistryLocation Loc, RegistryNative.KeyTree Tree)>();
+        var covered = new List<(LeftoverItem Item, string ParentId)>();
         foreach (var item in keys.OrderBy(k => k.Location.Length))
         {
             string? reason = null;
@@ -25,17 +26,22 @@ public sealed partial class Cleaner
             if (loc is null) reason = "레지스트리 뿌리 밖";
             else if (RegistryRules.Check(loc) is { } denied) reason = denied;
             else if ((loc.Scope == RegistryScope.Machine) != item.RequiresAdmin) reason = "범위가 맞지 않음";
-            else if (ready.Any(r => loc.SubKey.StartsWith(r.Loc.SubKey + "\\", StringComparison.OrdinalIgnoreCase) && r.Loc.Hive == loc.Hive))
+            else if (ready.FindIndex(r => loc.SubKey.StartsWith(r.Loc.SubKey + "\\", StringComparison.OrdinalIgnoreCase)
+                && r.Loc.Hive == loc.Hive) is int parent && parent >= 0)
             {
-                outcomes.Add(new LeftoverOutcome(item.Id, item.Display, item.Kind, item.RequiresAdmin, true, "상위 키와 함께 지움", 0));
+                covered.Add((item, ready[parent].Item.Id));
                 continue;
             }
-            else if (RegistryNative.CheckPath(loc.Hive, loc.SubKey) is { } bad) reason = bad;
             RegistryNative.KeyTree? tree = null;
             if (reason is null)
             {
-                using var h = RegistryNative.OpenNoFollow(loc!.Hive, loc.SubKey, out _);
-                tree = h is null ? null : RegistryNative.ReadTree(h, loc.SubKey, out reason);
+                if (env.Registry.AccessPath(loc!) is not { } access) reason = "사용자 레지스트리를 확인할 수 없음";
+                else if (RegistryNative.CheckPath(access.Hive, access.SubKey) is { } bad) reason = bad;
+                else
+                {
+                    using var h = RegistryNative.OpenNoFollow(access.Hive, access.SubKey, out _);
+                    tree = h is null ? null : RegistryNative.ReadTree(h, loc!.SubKey, out reason);
+                }
                 if (tree is null) reason ??= "키를 읽을 수 없음";
             }
             if (reason is not null) outcomes.Add(new LeftoverOutcome(item.Id, item.Display, item.Kind, item.RequiresAdmin, false, reason, 0));
@@ -44,17 +50,17 @@ public sealed partial class Cleaner
         if (ready.Count == 0) return null;
 
         string? backup = RegBackup.Write(env.BackupFolder, appName, ready.Select(r => (r.Loc, r.Tree)).ToList(), out var writeError);
-        if (backup is null)
-        {
-            foreach (var r in ready)
-                outcomes.Add(new LeftoverOutcome(r.Item.Id, r.Item.Display, r.Item.Kind, r.Item.RequiresAdmin, false,
-                    $"백업(.reg)을 쓰지 못해 지우지 않음{(writeError is null ? "" : $": {writeError}")}", 0));
-            return null;
-        }
         foreach (var r in ready)
         {
-            string? reason = RegistryDelete.DeleteTree(r.Loc, r.Tree);
+            string? reason = backup is null ? $"백업(.reg)을 쓰지 못해 지우지 않음{(writeError is null ? "" : $": {writeError}")}"
+                : RegistryDelete.DeleteTree(env.Registry, r.Loc, r.Tree);
             outcomes.Add(new LeftoverOutcome(r.Item.Id, r.Item.Display, r.Item.Kind, r.Item.RequiresAdmin, reason is null, reason, 0));
+        }
+        foreach (var (item, parentId) in covered)
+        {
+            var parent = outcomes.Single(o => o.Id == parentId);
+            outcomes.Add(new LeftoverOutcome(item.Id, item.Display, item.Kind, item.RequiresAdmin, parent.Done,
+                parent.Done ? "상위 키와 함께 지움" : parent.Reason, 0));
         }
         return backup;
     }
@@ -73,6 +79,7 @@ public sealed partial class Cleaner
                 string safe = new(appName.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c).ToArray());
                 if (safe.Length > 60) safe = safe[..60];
                 string stamp = DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss");
+                if (keys.Any(k => !CanRender(k.Tree))) { error = ".reg로 되돌릴 수 없는 키 또는 값 이름"; return null; }
                 string text = Render(appName, keys);
                 byte[] bytes = [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(text)];
                 for (int n = 1; n < 100; n++)
@@ -104,6 +111,11 @@ public sealed partial class Cleaner
                 return null;
             }
         }
+
+        private static bool CanRender(RegistryNative.KeyTree tree) =>
+            tree.Path.IndexOfAny(['\r', '\n', ']']) < 0
+            && tree.Values.All(v => v.Name.IndexOfAny(['\r', '\n']) < 0)
+            && tree.Children.All(CanRender);
 
         public static string Render(string appName, IReadOnlyList<(RegistryLocation Loc, RegistryNative.KeyTree Tree)> keys)
         {
@@ -184,53 +196,81 @@ public sealed partial class Cleaner
         private static partial int NtDeleteKey(SafeRegistryHandle keyHandle);
 
         /// <summary>성공하면 null, 아니면 이유. 지우기 직전 트리가 백업과 다르면(그 사이에 바뀜) 지우지 않는다.</summary>
-        public static string? DeleteTree(RegistryLocation loc, RegistryNative.KeyTree backedUp)
+        public static string? DeleteTree(SoftwareRoots roots, RegistryLocation loc, RegistryNative.KeyTree backedUp)
         {
             if (RegistryRules.Check(loc) is { } denied) return denied;
-            if (RegistryNative.CheckPath(loc.Hive, loc.SubKey) is { } bad) return bad;
-            int rc = RegOpenKeyEx(RegistryNative.HiveHandle(loc.Hive), loc.SubKey, RegistryNative.REG_OPTION_OPEN_LINK, ACCESS, out var h);
+            if (roots.AccessPath(loc) is not { } access) return "사용자 레지스트리를 확인할 수 없음";
+            if (RegistryNative.CheckPath(access.Hive, access.SubKey) is { } bad) return bad;
+            int rc = RegOpenKeyEx(RegistryNative.HiveHandle(access.Hive), access.SubKey, RegistryNative.REG_OPTION_OPEN_LINK, ACCESS, out var h);
             using (h)
             {
                 if (rc != 0) return rc == 5 ? "권한 없음" : rc == 2 ? "키가 없음" : $"키를 열 수 없음(오류 {rc})";
                 var now = RegistryNative.ReadTree(h, loc.SubKey, out var failure);
                 if (now is null) return failure ?? "키를 읽을 수 없음";
                 if (!Same(now, backedUp)) return "백업한 뒤에 키 내용이 바뀌어 지우지 않음";
-                return DeleteHandle(h, 0);
+                var opened = new List<(SafeRegistryHandle Handle, RegistryNative.KeyTree Tree)>();
+                try
+                {
+                    if (OpenForDeletion(h, backedUp, opened) is { } why) return why;
+                    opened.Add((h, backedUp));
+                    int deleted = 0;
+                    foreach (var (handle, tree) in opened)
+                    {
+                        if (RegistryNative.SubKeyNames(handle) is not { Count: 0 }
+                            || RegistryNative.Values(handle) is not { } values || !SameValues(values, tree.Values))
+                            return Partial(deleted, "백업한 뒤에 키 내용이 바뀜");
+                        int status = NtDeleteKey(handle);
+                        if (status < 0) return Partial(deleted, $"키를 지우지 못함(0x{status:X8})");
+                        deleted++;
+                    }
+                    return null;
+                }
+                finally
+                {
+                    foreach (var (handle, _) in opened) handle.Dispose();
+                }
             }
         }
 
-        private static string? DeleteHandle(SafeRegistryHandle h, int depth)
+        private static string Partial(int deleted, string reason) =>
+            deleted == 0 ? reason : $"일부 키를 지움 · 백업(.reg)으로 복원할 수 있음: {reason}";
+
+        private static string? OpenForDeletion(SafeRegistryHandle h, RegistryNative.KeyTree tree,
+            List<(SafeRegistryHandle Handle, RegistryNative.KeyTree Tree)> opened)
         {
-            if (depth > 64) return "키가 너무 깊음";
             if (RegistryNative.IsLink(h)) return "레지스트리 링크라 지우지 않음";
-            foreach (var name in RegistryNative.SubKeyNames(h))
+            foreach (var child in tree.Children)
             {
+                string name = child.Path[(tree.Path.Length + 1)..];
                 int rc = RegOpenKeyExRel(h, name, RegistryNative.REG_OPTION_OPEN_LINK, ACCESS, out var c);
-                using (c)
+                if (rc != 0)
                 {
-                    if (rc != 0) return rc == 5 ? $"하위 키 '{name}'을(를) 지울 권한이 없음" : $"하위 키 '{name}'을(를) 열 수 없음";
-                    if (DeleteHandle(c, depth + 1) is { } why) return why;
+                    c.Dispose();
+                    return rc == 5 ? $"하위 키 '{name}'을(를) 지울 권한이 없음" : $"하위 키 '{name}'을(를) 열 수 없음";
                 }
+                if (OpenForDeletion(c, child, opened) is { } why) { c.Dispose(); return why; }
+                opened.Add((c, child));
             }
-            int status = NtDeleteKey(h);
-            return status >= 0 ? null : $"키를 지우지 못함(0x{status:X8})";
+            return null;
         }
 
         private static bool Same(RegistryNative.KeyTree a, RegistryNative.KeyTree b)
         {
-            if (a.Values.Count != b.Values.Count || a.Children.Count != b.Children.Count) return false;
-            for (int i = 0; i < a.Values.Count; i++)
-            {
-                var x = a.Values[i];
-                var y = b.Values.FirstOrDefault(v => string.Equals(v.Name, x.Name, StringComparison.OrdinalIgnoreCase));
-                if (y is null || y.Type != x.Type || !y.Data.AsSpan().SequenceEqual(x.Data)) return false;
-            }
+            if (a.Children.Count != b.Children.Count || !SameValues(a.Values, b.Values)) return false;
             foreach (var c in a.Children)
             {
                 var d = b.Children.FirstOrDefault(k => string.Equals(k.Path, c.Path, StringComparison.OrdinalIgnoreCase));
                 if (d is null || !Same(c, d)) return false;
             }
             return true;
+        }
+
+        private static bool SameValues(List<RegistryNative.RawValue> actual, List<RegistryNative.RawValue> expected)
+        {
+            if (actual.Count != expected.Count) return false;
+            var byName = expected.ToDictionary(v => v.Name, StringComparer.OrdinalIgnoreCase);
+            return actual.All(v => byName.TryGetValue(v.Name, out var saved) && v.Type == saved.Type
+                && v.Data.AsSpan().SequenceEqual(saved.Data));
         }
     }
 }

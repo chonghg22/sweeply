@@ -82,7 +82,8 @@ public static class Program
         }
         vm.Select(lumen);
         if (screen == "list") return;
-        if (screen == "confirm-uninstall") { vm.AskUninstall(); return; }
+        vm.AskUninstall();
+        if (screen == "confirm-uninstall") return;
         var run = vm.StartUninstallAsync();
         if (screen == "progress") { await Task.Delay(2500); return; }
         await run;
@@ -95,7 +96,8 @@ public static class Program
                                                         && !i.Display.Contains("ProgramData") && !i.Display.EndsWith(@"\Lumen Labs")))
                 vm.Toggle(i.Id, true);
         }
-        if (screen == "confirm") { vm.AskClean(); return; }
+        vm.AskClean();
+        if (screen is "confirm" or "confirm-user") return;
         await vm.ConfirmCleanAsync();
         _ = engine;
     }

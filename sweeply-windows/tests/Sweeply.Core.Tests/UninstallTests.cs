@@ -160,6 +160,134 @@ public class UninstallPlanTests
     }
 }
 
+public class LeftoverOwnershipTests
+{
+    private static FakeApp Install() => new(FakeApp.BuiltExe(
+        @"tests\Sweeply.FakeUninstaller", "Sweeply.FakeUninstaller.exe"));
+
+    private static readonly LeftoverScanner.Options UserOnly = new() { IncludeAdmin = false, Measure = false };
+
+    [Theory]
+    [InlineData(FakeApp.DisplayName, AppSource.win32User)]
+    [InlineData("Lumen Notes 5.0", AppSource.win32User)]
+    [InlineData("Lumen Notes", AppSource.msix)]
+    public void ASeparateInstallationLeavesSharedDataAndShortcutsDeselected(string name, AppSource source)
+    {
+        using var app = Install();
+        var identity = AppIdentity.From(app.Entry());
+        string shared = app.Roaming("Lumen Notes");
+        Directory.CreateDirectory(shared);
+        File.WriteAllText(Path.Combine(shared, "shared.txt"), "belongs to both");
+        using (var settings = Registry.CurrentUser.CreateSubKey(app.Roots.UserSoftware + @"\Lumen Notes"))
+            settings.SetValue("Shared", "belongs to both");
+        string ownedLink = app.P(@"Desktop\Lumen Notes (this install).lnk");
+        string otherLink = app.P(@"Desktop\Lumen Notes other edition.lnk");
+        // Gives the surviving edition a narrower directory inside the original install path.
+        string otherInstall = Path.Combine(app.InstallDir, "OtherEdition");
+        Directory.CreateDirectory(otherInstall);
+        string otherExe = Path.Combine(otherInstall, "Other.exe");
+        File.WriteAllText(otherExe, "fake");
+        FakeApp.MakeShortcut(ownedLink, app.MainExe);
+        FakeApp.MakeShortcut(otherLink, otherExe);
+        using (var handler = Registry.CurrentUser.CreateSubKey(app.Roots.UserSoftware + @"\Classes\lumenother\shell\open\command"))
+            handler.SetValue("", $"\"{otherExe}\" \"%1\"");
+
+        app.SimulateUninstall();
+        var original = new LeftoverScanner(app.Env).Scan(identity, UserOnly);
+        var originalFolder = Assert.Single(original.Items, i => i.Location == shared);
+        Assert.True(originalFolder.SelectedByDefault);
+
+        var other = new AppEntry
+        {
+            Id = "other", KeyName = "other", PackageFamilyName = source == AppSource.msix ? "Lumen.Other_test" : null,
+            Name = name, Publisher = FakeApp.Publisher, Version = "5.0", Source = source, InstallLocation = otherInstall,
+            UninstallKind = source == AppSource.msix ? UninstallKind.msixPackage : UninstallKind.executable,
+        };
+        if (source != AppSource.msix)
+        {
+            // Real inventory deduplicates this entry when both registrations have the same display name.
+            using var reg = Registry.CurrentUser.CreateSubKey(app.Roots.UserSoftware + @"\Microsoft\Windows\CurrentVersion\Uninstall\other");
+            reg.SetValue("DisplayName", other.Name);
+            reg.SetValue("DisplayVersion", other.Version!);
+            reg.SetValue("Publisher", FakeApp.Publisher);
+            reg.SetValue("InstallLocation", otherInstall);
+            reg.SetValue("UninstallString", $"\"{otherExe}\"");
+            if (name == FakeApp.DisplayName) reg.SetValue("SystemComponent", 1);
+        }
+        AppInventoryResult Inventory() => source == AppSource.msix
+            ? new() { ScannedAt = DateTimeOffset.Now, Apps = [other] }
+            : AppInventory.Scan(app.Roots, includeMsix: false);
+        var scan = new LeftoverScanner(app.Env, Inventory).Scan(identity, UserOnly);
+
+        Assert.Equal(RemovalVerdict.removed, scan.Verdict);
+        foreach (var location in new[] { shared, app.InstallDir, @"HKCU\" + app.Roots.UserSoftware + @"\Lumen Notes" })
+        {
+            var item = Assert.Single(scan.Items, i => i.Location == location);
+            Assert.Equal(LeftoverConfidence.shared, item.Confidence);
+            Assert.False(item.SelectedByDefault);
+            Assert.NotNull(item.Warning);
+        }
+        Assert.Contains(scan.Items, i => i.Location == ownedLink && i.SelectedByDefault);
+        Assert.DoesNotContain(scan.Items, i => i.Location == otherLink || i.Display.EndsWith(@"\lumenother", StringComparison.Ordinal));
+        var cleaner = new Cleaner(app.Env, new FakeTrasher(Path.Combine(app.Base, "bin"))) { InventoryForLeftovers = Inventory };
+        var report = cleaner.CleanLeftovers(new HashSet<string> { originalFolder.Id }, original, admin: false);
+        Assert.False(Assert.Single(report.Outcomes).Done);
+        Assert.True(File.Exists(Path.Combine(shared, "shared.txt")));
+    }
+
+    [Theory]
+    [InlineData("Program Files")]
+    [InlineData("Program Files (x86)")]
+    [InlineData("LocalAppData")]
+    [InlineData("ProgramData")]
+    [InlineData("Wrong Parent")]
+    [InlineData("Name Substring")]
+    public void BroadInstallHintsDoNotClaimUnrelatedLinksAndProtocols(string rootName)
+    {
+        using var app = Install();
+        string x86 = Path.Combine(app.Base, "Program Files (x86)");
+        string install = rootName switch
+        {
+            "Program Files" => app.ProgramFiles,
+            "Program Files (x86)" => x86,
+            "LocalAppData" => app.Locations.LocalAppData,
+            "ProgramData" => app.ProgramData,
+            "Wrong Parent" => Path.Combine(app.Locations.LocalAppData, "Other Vendor", "Contoso Widget"),
+            _ => Path.Combine(app.Locations.LocalAppData, "Contoso Widget Editor"),
+        };
+        string unrelated = Path.Combine(install, "Other App", "Other App.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(unrelated)!);
+        File.WriteAllText(unrelated, "unrelated");
+        FakeApp.MakeShortcut(app.P(@"Desktop\Other App.lnk"), unrelated);
+        using (var handler = Registry.CurrentUser.CreateSubKey(app.Roots.UserSoftware + @"\Classes\other-app\shell\open\command"))
+            handler.SetValue("", $"\"{unrelated}\" \"%1\"");
+        var env = app.Env with { Roots = [.. app.Env.Roots, new(x86, x86, LeftoverRootKind.Data, true)] };
+        var scan = new LeftoverScanner(env).Scan(new AppIdentity { Name = "Contoso Widget", InstallLocation = install }, UserOnly);
+        if (rootName == "Name Substring")
+        {
+            var similar = Assert.Single(scan.Items);
+            Assert.Equal(install, similar.Location);
+            Assert.Equal(LeftoverConfidence.nameOnly, similar.Confidence);
+            Assert.False(similar.SelectedByDefault);
+        }
+        else Assert.Empty(scan.Items);
+    }
+
+    [Fact]
+    public void RealUserClassesHiveCanBeOpenedWithoutFollowingTheAlias_ReadOnly()
+    {
+        var logical = SoftwareRoots.Real.User("Classes");
+        var access = SoftwareRoots.Real.AccessPath(logical);
+        Assert.NotNull(access);
+        Assert.Equal(RegistryHive.Users, access.Value.Hive);
+        Assert.Equal(@"HKCU\Software\Classes", logical.FullPath);
+        Assert.Null(Sweeply.Core.Native.RegistryNative.CheckPath(access.Value.Hive, access.Value.SubKey));
+        using var classes = Sweeply.Core.Native.RegistryNative.OpenNoFollow(access.Value.Hive, access.Value.SubKey, out _);
+        Assert.NotNull(classes);
+        Assert.NotEmpty(Sweeply.Core.Native.RegistryNative.SubKeyNames(classes)!);
+    }
+}
+
 /// <summary>종단: 가짜 앱 설치 → 공식(가짜) 제거 프로그램 실행 · 대기 → 남은 흔적 찾기 → 정리 → .reg로 되돌리기.</summary>
 public class UninstallEndToEndTests
 {
@@ -387,43 +515,8 @@ public class UninstallEndToEndTests
     {
         using var app = new FakeApp(FakeUninstaller());
         string lnk = app.P(@"Desktop\real.lnk");
-        // 셸(IShellLinkW + IPersistFile, 유니코드)로 실제 바로가기를 만든다 — 코드 페이지와 상관없이 한글 경로가 그대로 간다
-        var link = (IShellLinkW)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046"))!)!;
-        link.SetPath(app.MainExe);
-        ((IPersistFile)link).Save(lnk, true);
+        FakeApp.MakeShortcut(lnk, app.MainExe);
         Assert.Equal(app.MainExe, ShortcutTarget.Read(lnk), ignoreCase: true);
-    }
-
-    [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IShellLinkW
-    {
-        void GetPath(nint pszFile, int cch, nint pfd, uint fFlags);
-        void GetIDList(out nint ppidl);
-        void SetIDList(nint pidl);
-        void GetDescription(nint pszName, int cch);
-        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string pszName);
-        void GetWorkingDirectory(nint pszDir, int cch);
-        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string pszDir);
-        void GetArguments(nint pszArgs, int cch);
-        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string pszArgs);
-        void GetHotkey(out short pwHotkey);
-        void SetHotkey(short wHotkey);
-        void GetShowCmd(out int piShowCmd);
-        void SetShowCmd(int iShowCmd);
-        void GetIconLocation(nint pszIconPath, int cch, out int piIcon);
-        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string pszIconPath, int iIcon);
-        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, uint dwReserved);
-        void Resolve(nint hwnd, uint fFlags);
-        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
-    }
-
-    [ComImport, Guid("0000010b-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IPersistFile
-    {
-        void GetClassID(out Guid pClassID);
-        [PreserveSig] int IsDirty();
-        void Load([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, uint dwMode);
-        void Save([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, [MarshalAs(UnmanagedType.Bool)] bool fRemember);
     }
 }
 
@@ -606,11 +699,8 @@ public class ElevationTests
     [Fact]
     public async Task RealHelperExeRejectsForgedRequests_CIOnly()
     {
-        if (!IsElevated())
-        {
-            if (Environment.GetEnvironmentVariable("SWEEPLY_TEST_ELEVATED") == "1") Assert.Fail("CI에서는 관리자여야 함");
-            Assert.Skip("관리자 프로세스에서만(실제 도우미는 requireAdministrator) — CI 전용");
-        }
+        if (Environment.GetEnvironmentVariable("SWEEPLY_TEST_ELEVATED") != "1") Assert.Skip("관리자 시험은 명시적으로 켰을 때만 실행");
+        Assert.True(IsElevated(), "관리자 시험에는 관리자 러너가 필요함");
         string helper = FakeApp.BuiltExe(@"src\Sweeply.Elevate", "sweeply-elevate.exe");
         var client = new ElevationClient(args => LaunchedProcess.Start(helper, args, allowElevation: false), ElevationPipe.AdminOnlySddl);
         // 이 PC에 없는 앱 + 위조 ID → 도우미가 다시 찾고 거부
@@ -630,11 +720,8 @@ public class ElevationTests
     [Fact]
     public void RealHklmTestKeyBackupDeleteRestore_CIOnly()
     {
-        if (!IsElevated())
-        {
-            if (Environment.GetEnvironmentVariable("SWEEPLY_TEST_ELEVATED") == "1") Assert.Fail("CI에서는 관리자여야 함");
-            Assert.Skip("HKLM 쓰기는 관리자 러너(CI)에서만");
-        }
+        if (Environment.GetEnvironmentVariable("SWEEPLY_TEST_ELEVATED") != "1") Assert.Skip("관리자 시험은 명시적으로 켰을 때만 실행");
+        Assert.True(IsElevated(), "관리자 시험에는 관리자 러너가 필요함");
         using var app = new FakeApp(FakeUninstaller(), realHklm: true);
         app.SimulateUninstall();
         var scan = new LeftoverScanner(app.Env).Scan(Identity(app));

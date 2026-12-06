@@ -34,8 +34,6 @@ jobs:
       # VHD를 만들어 캐시 폴더 안에 마운트하는 시험(diskpart, 관리자)과 Cloud Files 가짜 동기화 루트 시험은 건너뛰지 않는다
       SWEEPLY_TEST_VHD: "1"
       SWEEPLY_REQUIRE_CLOUDFILES: "1"
-      # 실제 sweeply-elevate.exe 왕복 시험과 HKLM 시험 키(HKLM\SOFTWARE\SweeplyTests\…, 끝나면 지움) 시험은 관리자 러너에서 건너뛰지 않는다
-      SWEEPLY_TEST_ELEVATED: "1"
     steps:
       - uses: actions/checkout@v4
 

@@ -34,6 +34,11 @@ public class UninstallViewModelTests
         Assert.True(vm.Plan!.CanRun);
         vm.AskUninstall();
         Assert.Equal(UninstallViewModel.Dialog.ConfirmUninstall, vm.OpenDialog);
+        vm.CloseDialog();
+        await vm.StartUninstallAsync();
+        Assert.Equal(UninstallStage.List, vm.Stage);
+        Assert.True(File.Exists(app.MainExe));
+        vm.AskUninstall();
         await vm.StartUninstallAsync();
         Assert.Equal(UninstallStage.Leftovers, vm.Stage);
 
@@ -47,6 +52,12 @@ public class UninstallViewModelTests
         vm.Toggle(adminItem.Id, true);
         vm.AskClean();
         Assert.Equal(UninstallViewModel.Dialog.ConfirmClean, vm.OpenDialog);
+        vm.CloseDialog();
+        await vm.ConfirmCleanAsync();
+        Assert.Equal(UninstallStage.Leftovers, vm.Stage);
+        Assert.Null(vm.UserReport);
+        Assert.True(File.Exists(app.Roaming(@"Lumen Labs\Lumen Notes\settings.json")));
+        vm.AskClean();
         await vm.ConfirmCleanAsync();
         Assert.Equal(UninstallStage.Done, vm.Stage);
         Assert.Equal(AdminCleanStatus.Declined, vm.AdminResult!.Status);

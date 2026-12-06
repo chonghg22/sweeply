@@ -24,6 +24,7 @@ internal static unsafe partial class RegistryNative
     {
         RegistryHive.CurrentUser => unchecked((nint)(int)0x80000001),
         RegistryHive.LocalMachine => unchecked((nint)(int)0x80000002),
+        RegistryHive.Users => unchecked((nint)(int)0x80000003),
         _ => throw new ArgumentOutOfRangeException(nameof(hive)),
     };
 
@@ -108,10 +109,10 @@ internal static unsafe partial class RegistryNative
             ? (sub, values) : (0, 0);
     }
 
-    public static List<string> SubKeyNames(SafeRegistryHandle h)
+    public static List<string>? SubKeyNames(SafeRegistryHandle h)
     {
         var list = new List<string>();
-        if (RegQueryInfoKey(h, null, 0, 0, out int count, out int maxLen, 0, out _, out _, out _, 0, 0) != ERROR_SUCCESS) return list;
+        if (RegQueryInfoKey(h, null, 0, 0, out _, out int maxLen, 0, out _, out _, out _, 0, 0) != ERROR_SUCCESS) return null;
         var buf = new char[Math.Max(maxLen, 255) + 2];
         fixed (char* p = buf)
         {
@@ -120,9 +121,8 @@ internal static unsafe partial class RegistryNative
                 int len = buf.Length;
                 int rc = RegEnumKeyEx(h, i, p, ref len, 0, 0, 0, 0);
                 if (rc == ERROR_NO_MORE_ITEMS) break;
-                if (rc != ERROR_SUCCESS) break;
+                if (rc != ERROR_SUCCESS || i > 100_000) return null;
                 list.Add(new string(p, 0, len));
-                if (i > 100_000) break;
             }
         }
         return list;
@@ -179,7 +179,8 @@ internal static unsafe partial class RegistryNative
         var values = Values(h);
         if (values is null) { failure = "값을 읽을 수 없음"; return null; }
         var children = new List<KeyTree>();
-        foreach (var name in SubKeyNames(h))
+        if (SubKeyNames(h) is not { } names) { failure = "하위 키를 모두 읽을 수 없음"; return null; }
+        foreach (var name in names)
         {
             using var c = OpenChildNoFollow(h, name, out int err);
             if (c is null) { failure = err == 5 ? $"하위 키 '{name}'을(를) 읽을 권한이 없음" : $"하위 키 '{name}'을(를) 열 수 없음"; return null; }

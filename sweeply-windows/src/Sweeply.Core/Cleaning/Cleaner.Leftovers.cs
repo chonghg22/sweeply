@@ -50,6 +50,12 @@ public sealed partial class Cleaner
                     otherSide ? (admin ? "관리자 항목이 아님" : "관리자 권한이 필요한 항목") : "다시 찾았을 때 없는 항목(이미 사라졌거나 바뀜)", 0));
                 continue;
             }
+            if (known is null || item.Confidence != known.Confidence || item.Warning != known.Warning)
+            {
+                outcomes.Add(new LeftoverOutcome(id, item.Display, item.Kind, item.RequiresAdmin, false,
+                    "확인한 뒤 항목의 판정이 바뀌었어요 · 다시 찾아 확인해 주세요", 0));
+                continue;
+            }
             (item.IsRegistry ? keys : files).Add(item);
         }
 

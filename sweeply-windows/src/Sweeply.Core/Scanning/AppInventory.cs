@@ -58,7 +58,7 @@ public static partial class AppInventory
         var errors = new List<string>();
         var records = ReadUninstallRecords(roots, errors);
         var packages = includeMsix ? ReadPackages(errors) : [];
-        return new AppInventoryResult { ScannedAt = DateTimeOffset.Now, Apps = Build(records, packages), Errors = errors };
+        return new AppInventoryResult { ScannedAt = DateTimeOffset.Now, Apps = Build(records, packages), Errors = errors, UninstallRecords = records };
     }
 
     /// <summary>Uninstall 키 셋을 모두 읽는다(걸러 내기 전).</summary>

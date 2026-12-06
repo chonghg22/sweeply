@@ -1,4 +1,5 @@
 using Microsoft.Win32;
+using System.Security.Principal;
 
 namespace Sweeply.Core;
 
@@ -33,6 +34,19 @@ public sealed record SoftwareRoots
     public RegistryLocation User(string relative) => new(UserHive, Join(UserSoftware, relative), RegistryScope.User, relative);
     public RegistryLocation Machine(string relative) => new(MachineHive, Join(MachineSoftware, relative), RegistryScope.Machine, relative);
     public RegistryLocation Of(RegistryScope scope, string relative) => scope == RegistryScope.User ? User(relative) : Machine(relative);
+
+    // HKCU\Software\Classes aliases the current user's Classes hive. Open that hive directly,
+    // keeping the HKCU path for display and .reg restoration.
+    internal (RegistryHive Hive, string SubKey)? AccessPath(RegistryLocation location)
+    {
+        if (!IsReal || location.Scope != RegistryScope.User
+            || !location.Relative.Split('\\', 2)[0].Equals("Classes", StringComparison.OrdinalIgnoreCase))
+            return (location.Hive, location.SubKey);
+
+        using var user = WindowsIdentity.GetCurrent();
+        if (user.User is not { } sid) return null;
+        return (RegistryHive.Users, sid.Value + "_Classes" + location.Relative["Classes".Length..]);
+    }
 
     /// <summary>앱 목록을 읽을 Uninstall 키 셋(출처, 위치)</summary>
     public IEnumerable<(AppSource Source, RegistryLocation Key)> UninstallKeys()
