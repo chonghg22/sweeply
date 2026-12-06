@@ -119,6 +119,8 @@ public class McpContractTests
             var item = new JunkItem { Id = "x", Category = JunkCategory.crashDumps, Name = "x", DisplayPath = "x", Safety = s, Targets = [@"C:\x"], Root = @"C:\" };
             Assert.Equal(entry["selectedByDefault"]!.GetValue<bool>(), item.IsSelectedByDefault);
             Assert.Equal(entry["removable"]!.GetValue<bool>(), item.IsRemovable);
+            Assert.Equal(ToolKit.Grade(s), ToolKit.JunkGrade(item));
+            Assert.Equal("info_only", ToolKit.JunkGrade(item with { Targets = [] }));
         }
     }
 

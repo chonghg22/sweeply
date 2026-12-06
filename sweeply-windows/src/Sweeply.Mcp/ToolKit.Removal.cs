@@ -25,7 +25,7 @@ internal sealed partial class ToolKit
                 string title = item.Category.Title();
                 string name = string.Equals(item.Name, title, StringComparison.Ordinal) ? title : $"{title} · {item.Name}";
                 return new Entry(scan.ServerIds[id], id, item.Name, ConfirmationRequest.CleanLine(name), item.DisplayPath, item.Size,
-                    item.IsRemovable ? Grade(item.Safety) : "info_only", item.Note ?? item.Category.Summary());
+                    JunkGrade(item), item.Note ?? item.Category.Summary());
             }).ToList(),
             (scan, coreIds) => Env.Cleaner.Clean(coreIds.ToHashSet(StringComparer.Ordinal), scan.Junk!, context.IsCancelled));
     }

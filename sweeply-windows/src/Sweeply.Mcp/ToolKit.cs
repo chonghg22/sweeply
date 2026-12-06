@@ -74,6 +74,8 @@ internal sealed partial class ToolKit(McpEnvironment env)
         _ => "info_only",
     };
 
+    public static string JunkGrade(JunkItem item) => item.IsRemovable ? Grade(item.Safety) : "info_only";
+
     private static JsonArray Strings(IEnumerable<string> values) => new(values.Select(v => (JsonNode?)JsonValue.Create(v)).ToArray());
 
     private static JsonObject GradeLegend() => new()
@@ -140,7 +142,7 @@ internal sealed partial class ToolKit(McpEnvironment env)
             ["size_bytes"] = item.Size,
             ["size"] = Format.Bytes(item.Size),
             ["file_count"] = item.FileCount,
-            ["grade"] = Grade(item.Safety),
+            ["grade"] = JunkGrade(item),
             ["selected_by_default"] = item.IsSelectedByDefault,
             ["removable"] = item.IsRemovable,
             ["what_you_lose"] = item.Note ?? item.Category.Summary(),
