@@ -24,10 +24,15 @@ public partial class App : Application
             args.SetObserved();
         };
         Configure(this, Arg(e.Args, "--theme"));
-        var window = new MainWindow(AppServices.CreateReal, Arg(e.Args, "--page") is { } p && Pages.All.Any(x => x.Key == p) ? p : "scan");
+        var page = Arg(e.Args, "--page") is { } p && Pages.All.Any(x => x.Key == p) ? p : "scan";
+#if SWEEPLY_PREVIEW_FIXTURE
+        InstalledPreview.Start(this, Arg(e.Args, "--fixture-id"), page);
+#else
+        var window = new MainWindow(AppServices.CreateReal, page);
         MainWindow = window;
         window.Show();
         _ = window.Services.Settings.CheckIfDueAsync();
+#endif
     }
 
     private static void Report(Exception error)

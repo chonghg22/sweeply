@@ -126,7 +126,7 @@ public sealed class Uninstaller(LeftoverEnvironment environment)
     /// (화면의 "창 앞으로"). <paramref name="stopWaiting"/>을 취소하면 기다리기만 그만둔다 — 제거 프로그램은 그대로 둔다.
     /// </summary>
     public async Task<UninstallResult> RunAsync(UninstallPlan plan, Action<LaunchedProcess>? started = null, CancellationToken stopWaiting = default,
-        TimeSpan? grace = null)
+        TimeSpan? grace = null, bool allowElevation = true)
     {
         if (!plan.CanRun) return new UninstallResult(UninstallStatus.Failed, plan.Note ?? "실행할 수 없는 제거 방법");
         if (plan.Kind == UninstallKind.msixPackage)
@@ -143,7 +143,7 @@ public sealed class Uninstaller(LeftoverEnvironment environment)
         LaunchedProcess process;
         try
         {
-            process = LaunchedProcess.Start(plan.Executable!, plan.Arguments, allowElevation: true);
+            process = LaunchedProcess.Start(plan.Executable!, plan.Arguments, allowElevation);
         }
         catch (LaunchDeclinedException)
         {

@@ -1,6 +1,8 @@
 using System.Windows;
 using Sweeply.App.ViewModels;
 using Sweeply.App.Views;
+using Sweeply.Connect.Wpf;
+using Sweeply.Ui.Uninstall;
 
 namespace Sweeply.App.Shell;
 
@@ -27,7 +29,6 @@ public sealed record PageInfo(
 
 /// <summary>
 /// 페이지 등록부. <b>새 페이지를 끼우려면 아래 목록의 한 줄만 바꾼다.</b>
-/// 예: 앱 제거 페이지를 만들었으면 <c>Placeholder</c> 줄을 <c>s =&gt; new AppsPage(s)</c>로 바꾼다.
 /// 페이지는 <see cref="AppServices"/>에서 엔진 · 확인 창 · 링크 열기를 받아 쓴다.
 /// </summary>
 public static class Pages
@@ -38,9 +39,8 @@ public static class Pages
             Badge: s => s.SmartScan, OnShown: s => { if (s.SmartScan.State == PageState.Idle) _ = s.SmartScan.ScanAsync(); }),
         new("large", "\uE721", "큰 파일 찾기", s => new LargeFilesPage(s.LargeFiles),
             OnShown: s => { if (s.LargeFiles.State == PageState.Idle) _ = s.LargeFiles.ScanAsync(); }),
-        // 앱 제거 · AI 연결은 다른 작업에서 채운다(자리만).
-        new("apps", "\uE71D", "앱 제거", _ => new PlaceholderPage("앱 제거", "설치한 앱을 공식 제거 프로그램으로 지우는 화면이 여기에 들어와요.")),
-        new("ai", "\uE71B", "AI 연결", _ => new PlaceholderPage("AI 연결", "Claude · Cursor 같은 AI 앱에 Sweeply를 연결하는 화면이 여기에 들어와요.")),
+        new("apps", "\uE71D", "앱 제거", s => new AppsUninstallPage(s.AppRemoval), OnShown: s => s.LoadAppsOnce()),
+        new("ai", "\uE71B", "AI 연결", s => new AiConnectView(s.Connector)),
         new("settings", "\uE713", "설정", s => new SettingsPage(s.Settings, s.Links), NavPlacement.Footer, Badge: s => s.Settings),
     ];
 

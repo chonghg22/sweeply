@@ -1,6 +1,9 @@
 using Sweeply.App.Services;
 using Sweeply.App.ViewModels;
+using Sweeply.Connect;
 using Sweeply.Core;
+using Sweeply.Ui.Uninstall;
+using System.IO;
 
 namespace Sweeply.App.Shell;
 
@@ -10,12 +13,29 @@ public sealed class AppServices
     private SmartScanViewModel? _scan;
     private LargeFilesViewModel? _large;
     private SettingsViewModel? _settings;
+    private UninstallViewModel? _appRemoval;
+    private Task? _loadApps;
+    private IUninstallEngine? _uninstall;
+    private McpConnector? _connector;
 
     public required ISweeplyEngine Engine { get; init; }
     public required IConfirmService Confirm { get; init; }
     public required ISystemLinks Links { get; init; }
     public required ISettingsStore SettingsStore { get; init; }
     public required IUpdateSource Updates { get; init; }
+    public IUninstallEngine Uninstall
+    {
+        get => _uninstall ??= UninstallEngine.CreateUserPreview(LeftoverEnvironment.Current);
+        init => _uninstall = value;
+    }
+    public McpConnector Connector
+    {
+        get => _connector ??= new McpConnector(ConnectPaths.Current, Path.Combine(AppContext.BaseDirectory, "sweeply-mcp.exe"));
+        init => _connector = value;
+    }
+
+    public UninstallViewModel AppRemoval => _appRemoval ??= new UninstallViewModel(Uninstall);
+    public void LoadAppsOnce() => _ = _loadApps ??= AppRemoval.RefreshAsync();
 
     public SmartScanViewModel SmartScan => _scan ??= new SmartScanViewModel(Engine, Confirm);
     public LargeFilesViewModel LargeFiles => _large ??= CreateLargeFiles();

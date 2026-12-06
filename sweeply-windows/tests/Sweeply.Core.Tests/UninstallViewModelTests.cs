@@ -71,6 +71,36 @@ public class UninstallViewModelTests
     }
 
     [Fact]
+    public async Task UserPreviewKeepsMachineUninstallAndAdminCleanupOutOfTheEngine()
+    {
+        string exe = FakeApp.BuiltExe(@"tests\Sweeply.FakeUninstaller", "Sweeply.FakeUninstaller.exe");
+        using var app = new FakeApp(exe);
+        var user = app.Entry();
+        const string key = "FixtureMachine";
+        var location = app.Roots.UninstallKeyOf(AppSource.win32Machine64, key)!;
+        using (var registration = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(location.SubKey))
+        {
+            registration.SetValue("DisplayName", "Fixture Machine");
+            registration.SetValue("UninstallString", $"\"{exe}\"");
+        }
+        var machine = user with { Source = AppSource.win32Machine64, KeyName = key, Name = "Fixture Machine" };
+        var preview = UninstallEngine.CreateUserPreview(app.Env);
+        var plan = new Uninstaller(app.Env).Plan(machine);
+        Assert.True(plan.CanRun);
+        Assert.False(preview.Plan(machine).CanRun);
+        Assert.Equal(UninstallStatus.Failed, (await preview.RunAsync(plan, null, TestContext.Current.CancellationToken)).Status);
+        Assert.True(File.Exists(app.MainExe));
+
+        app.SimulateUninstall();
+        var scan = await preview.ScanAsync(user);
+        Assert.NotEmpty(scan.Items);
+        Assert.DoesNotContain(scan.Items, item => item.RequiresAdmin);
+        var admin = await preview.CleanAdminAsync(scan, new HashSet<string>());
+        Assert.Equal(AdminCleanStatus.Failed, admin.Status);
+        Assert.Null(admin.Report);
+    }
+
+    [Fact]
     public async Task GuidanceOnlyAppsCannotBeStarted()
     {
         using var app = new FakeApp(FakeApp.BuiltExe(@"tests\Sweeply.FakeUninstaller", "Sweeply.FakeUninstaller.exe"));

@@ -4,6 +4,10 @@ using Sweeply.App.Services;
 using Sweeply.App.Shell;
 using Sweeply.App.ViewModels;
 using Sweeply.Core;
+using Sweeply.Core.Tests;
+using Sweeply.Connect;
+using Sweeply.Ui.Uninstall;
+using Microsoft.Win32;
 
 namespace Sweeply.App.Tests;
 
@@ -40,6 +44,15 @@ public class UiSmokeTests
             {
                 try
                 {
+                    using var profile = new FakeProfile();
+                    string registry = @"Software\SweeplyTests\UiSmoke-" + Guid.NewGuid().ToString("N");
+                    var roots = new SoftwareRoots
+                    {
+                        UserHive = RegistryHive.CurrentUser, UserSoftware = registry + @"\User",
+                        MachineHive = RegistryHive.CurrentUser, MachineSoftware = registry + @"\Machine",
+                    };
+                    var env = LeftoverEnvironment.Create(profile.Locations, roots, null, null, null, null, null, null, null);
+                    var paths = new ConnectPaths(profile.Locations.Profile, profile.Locations.RoamingAppData, profile.Locations.LocalAppData, []);
                     var w = new MainWindow(confirm => new AppServices
                     {
                         Engine = engine,
@@ -47,6 +60,8 @@ public class UiSmokeTests
                         Links = new NoLinks(),
                         SettingsStore = new MemorySettings(),
                         Updates = new FakeUpdates(null),
+                        Uninstall = UninstallEngine.CreateUserPreview(env),
+                        Connector = new McpConnector(paths, Path.Combine(profile.Locations.Profile, "sweeply-mcp.exe")),
                     })
                     { ShowActivated = false, Left = -4000, WindowStartupLocation = WindowStartupLocation.Manual };
                     w.Show();
