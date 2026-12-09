@@ -9,7 +9,7 @@ namespace Sweeply.Mcp;
 /// </summary>
 internal sealed partial class ToolKit
 {
-    private sealed record Entry(string ServerId, string CoreId, string Name, string Line, string Path, long Size, string Grade, string? Note);
+    private sealed record Entry(string ServerId, string CoreId, string Name, string Line, string Path, long Size, string Grade, string? Note, bool IsRecycleBin = false);
 
     private sealed record RemovalSpec(string Tool, string ScanKey, string IdsKey, StoredScan.Kinds Kind, string RescanTool,
         string ActionTitle, string ConfirmLabel, bool Permanent, string[] FixedWarnings);
@@ -23,9 +23,10 @@ internal sealed partial class ToolKit
             {
                 var item = scan.Junk!.Item(id) ?? throw new ToolFailure("Item disappeared from the scan.");
                 string title = item.Category.Title();
-                string name = string.Equals(item.Name, title, StringComparison.Ordinal) ? title : $"{title} · {item.Name}";
+                bool recycleBin = item.Category == JunkCategory.recycleBin;
+                string name = recycleBin || string.Equals(item.Name, title, StringComparison.Ordinal) ? item.Name : $"{title} · {item.Name}";
                 return new Entry(scan.ServerIds[id], id, item.Name, ConfirmationRequest.CleanLine(name), item.DisplayPath, item.Size,
-                    JunkGrade(item), item.Note ?? item.Category.Summary());
+                    JunkGrade(item), item.Note ?? item.Category.Summary(), recycleBin);
             }).ToList(),
             (scan, coreIds) => Env.Cleaner.Clean(coreIds.ToHashSet(StringComparer.Ordinal), scan.Junk!, context.IsCancelled));
     }
@@ -99,7 +100,7 @@ internal sealed partial class ToolKit
         if (infoOnly.Count > 0)
             throw new ToolFailure("Rejected, nothing was removed. These items are info_only and cannot be removed with Sweeply: "
                                   + string.Join(", ", infoOnly.Select(e => $"{e.ServerId} ({e.Name})")) + ".");
-        var caution = entries.Where(e => e.Grade == "caution").ToList();
+        var caution = entries.Where(e => e.Grade == "caution").OrderByDescending(e => e.IsRecycleBin).ToList();
         if (caution.Count > 0 && !allowCaution)
             throw new ToolFailure("Rejected, nothing was removed. These items are graded caution and need allow_caution: true, which you should set only if the user explicitly asked for them: "
                                   + string.Join(", ", caution.Take(20).Select(e => $"{e.ServerId} ({e.Name})")) + ".");
@@ -133,7 +134,7 @@ internal sealed partial class ToolKit
             ActionTitle = spec.ActionTitle,
             ConfirmLabel = spec.ConfirmLabel,
             Permanent = spec.Permanent,
-            Lines = entries.Select(e => (e.Line, Format.Bytes(e.Size))).ToList(),
+            Lines = entries.OrderByDescending(e => e.IsRecycleBin).Select(e => (e.Line, Format.Bytes(e.Size))).ToList(),
             ItemCount = entries.Count,
             TotalBytes = total,
             Warnings = caution.Select(e => ConfirmationRequest.CleanLine($"{e.Name}: 주의 항목이에요. {e.Note}", 120)).ToList(),

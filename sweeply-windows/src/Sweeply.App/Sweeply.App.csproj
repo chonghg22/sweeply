@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Sweeply 앱(WPF, .NET 10 Fluent 테마). 게시는 자체 포함 단일 exe:
+      dotnet publish src/Sweeply.App -p:PublishProfile=win-x64
+    지우기 · 휴지통은 Sweeply.Core의 Cleaner만 한다(이 프로젝트에도 금지 API 분석기가 걸린다).
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>Sweeply.App</RootNamespace>
+    <AssemblyName>Sweeply</AssemblyName>
+    <Product>Sweeply</Product>
+    <Description>Sweeply — 디스크 정리 앱(Windows)</Description>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- WPF Fluent ThemeMode는 아직 실험 API(WPF0001)라 이 프로젝트에서만 경고를 끈다 -->
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Sweeply.App.Tests" />
+    <InternalsVisibleTo Include="Sweeply.Screens" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Sweeply.Core\Sweeply.Core.csproj" />
+  </ItemGroup>
+</Project>

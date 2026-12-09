@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 앱 뷰모델 단위 시험 + 가짜 프로필(임시 폴더) 종단 시험. 실제로 지우는 것은 임시 폴더 안뿐이다. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>Sweeply.App.Tests</RootNamespace>
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit.v3" Version="3.1.0" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Sweeply.App\Sweeply.App.csproj" />
+    <ProjectReference Include="..\..\src\Sweeply.Core\Sweeply.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 엔진 시험의 임시 폴더 · 가짜 프로필 · 가짜 휴지통을 그대로 쓴다 -->
+    <Compile Include="..\Sweeply.Core.Tests\TestSupport.cs" Link="TestSupport.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <!-- WPF 프로젝트는 System.IO를 암시적 using에서 뺀다 -->
+    <Using Include="System.IO" />
+  </ItemGroup>
+</Project>

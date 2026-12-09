@@ -1,0 +1,282 @@
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media.Imaging;
+using Sweeply.App.Services;
+using Sweeply.App.Shell;
+using Sweeply.App.ViewModels;
+using Sweeply.Core;
+
+namespace Sweeply.Screens;
+
+/// <summary>
+/// 사용법: Sweeply.Screens.exe --mode real|demo --theme light|dark --out &lt;폴더&gt;
+/// real: 이 PC를 읽기만 하고 스캔. 정리 · 휴지통 이동은 <see cref="NoCleanEngine"/>가 막는다. 확인 창은 띄워 찍은 뒤 '취소'로 닫는다.
+/// </summary>
+public static class Program
+{
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        string mode = Arg(args, "--mode") ?? "demo";
+        string theme = Arg(args, "--theme") ?? "light";
+        string outDir = Arg(args, "--out") ?? "shots";
+        Directory.CreateDirectory(outDir);
+        // PrintWindow가 WPF 내용을 그리려면 소프트웨어 렌더링이어야 한다
+        System.Windows.Media.RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        Sweeply.App.App.Configure(app, theme);
+        int code = 0;
+        app.Startup += async (_, _) =>
+        {
+            try
+            {
+                if (mode == "real") await Real(theme, outDir);
+                else await Demo(theme, outDir);
+            }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine(e);
+                File.WriteAllText(Path.Combine(outDir, $"error-{mode}-{theme}.txt"), e.ToString());
+                code = 1;
+            }
+            app.Shutdown(code);
+        };
+        app.Run();
+        return code;
+    }
+
+    private static MainWindow Open(ISweeplyEngine engine, string page, double height = 1000)
+    {
+        var w = new MainWindow(confirm => new AppServices
+        {
+            Engine = engine,
+            Confirm = confirm,
+            Links = new NoLinks(),
+            SettingsStore = new MemorySettings(),
+            Updates = new NoUpdates(),
+        }, page)
+        { Height = height, WindowStartupLocation = WindowStartupLocation.Manual, Left = 40, Top = 0 };
+        w.Show();
+        return w;
+    }
+
+    private static async Task Real(string theme, string dir)
+    {
+        var engine = new NoCleanEngine(new CoreEngine(UserLocations.Current));
+        var w = Open(engine, "scan", 1300);
+        var scan = w.Services.SmartScan;
+        await Until(() => scan.State is not (PageState.Idle or PageState.Scanning), TimeSpan.FromMinutes(10));
+        File.WriteAllText(Path.Combine(dir, "real-scan-summary.txt"), Summary(scan));
+        await Shot(w, dir, "1-smart-scan", theme);
+
+        // 확인 창: 띄우고 찍은 뒤 취소. (엔진도 정리를 거부한다)
+        var request = scan.RequestCleanAsync();
+        await Until(() => w.IsDialogOpen, TimeSpan.FromSeconds(10));
+        await Shot(w, dir, "2-clean-confirm", theme);
+        w.CancelDialog();
+        if (await request) throw new InvalidOperationException("확인 창이 취소되지 않았다");
+
+        w.Height = 1000;
+        w.Navigate("large");
+        var large = w.Services.LargeFiles;
+        await Until(() => large.State is not (PageState.Idle or PageState.Scanning), TimeSpan.FromMinutes(10));
+        large.ThresholdIndex = 0;
+        foreach (var f in large.Files.Take(2)) f.IsSelected = true;
+        await Shot(w, dir, "3-large-files", theme);
+        if (large.CanMove)
+        {
+            var move = large.RequestTrashAsync();
+            await Until(() => w.IsDialogOpen, TimeSpan.FromSeconds(10));
+            await Shot(w, dir, "3b-trash-confirm", theme);
+            w.CancelDialog();
+            if (await move) throw new InvalidOperationException("확인 창이 취소되지 않았다");
+        }
+        large.ClearSelection();
+
+        foreach (var (key, name) in new[] { ("apps", "4-apps-placeholder"), ("ai", "5-ai-placeholder") })
+        {
+            w.Navigate(key);
+            await Shot(w, dir, name, theme);
+        }
+        w.Services.Settings.UpdateCheckEnabled = true;
+        w.Navigate("settings");
+        await Shot(w, dir, "6-settings", theme);
+        if (engine.Refused > 0) throw new InvalidOperationException("정리 요청이 엔진까지 갔다");
+        w.Close();
+    }
+
+    private static async Task Demo(string theme, string dir)
+    {
+        // 스캔 중
+        var gate = new DemoEngine { HoldScan = true };
+        var w = Open(gate, "scan");
+        await Until(() => w.Services.SmartScan.State == PageState.Scanning, TimeSpan.FromSeconds(5));
+        await Shot(w, dir, "1a-scanning", theme);
+        gate.Release();
+        await Until(() => w.Services.SmartScan.State != PageState.Scanning, TimeSpan.FromSeconds(5));
+        if (w.Services.SmartScan.State != PageState.Results)
+            throw new InvalidOperationException($"스캔 결과가 아님: {w.Services.SmartScan.State} {w.Services.SmartScan.Error}");
+        // 휴지통 비우기 · 주의 항목을 켠 확인 창(찍고 취소)
+        foreach (var c in w.Services.SmartScan.Categories.Where(c => c.Category is JunkCategory.recycleBin or JunkCategory.developerCaches)) c.IsOn = true;
+        var withBin = w.Services.SmartScan.RequestCleanAsync();
+        await Until(() => w.IsDialogOpen, TimeSpan.FromSeconds(5));
+        await Shot(w, dir, "2b-clean-confirm-recyclebin", theme);
+        w.CancelDialog();
+        if (await withBin) throw new InvalidOperationException("확인 창이 취소되지 않았다");
+        // 정리 중(가짜 엔진: 파일을 건드리지 않는다)
+        gate.HoldClean = true;
+        var clean = w.Services.SmartScan.RequestCleanAsync();
+        await Until(() => w.IsDialogOpen, TimeSpan.FromSeconds(5));
+        await ClickDefault(w);
+        await Until(() => w.Services.SmartScan.State == PageState.Working, TimeSpan.FromSeconds(5));
+        await Shot(w, dir, "1c-cleaning", theme);
+        gate.Release();
+        await clean;
+        await Shot(w, dir, "1d-clean-done", theme);
+        // 큰 파일 완료
+        w.Navigate("large");
+        await Until(() => w.Services.LargeFiles.State == PageState.Results, TimeSpan.FromSeconds(5));
+        foreach (var f in w.Services.LargeFiles.Files.Take(3)) f.IsSelected = true;
+        var move = w.Services.LargeFiles.RequestTrashAsync();
+        await Until(() => w.IsDialogOpen, TimeSpan.FromSeconds(5));
+        await ClickDefault(w);
+        await move;
+        await Shot(w, dir, "3c-large-files-done", theme);
+        w.Close();
+
+        // 빈 상태
+        var w2 = Open(new DemoEngine { Empty = true }, "scan");
+        await Until(() => w2.Services.SmartScan.State == PageState.Empty, TimeSpan.FromSeconds(5));
+        await Shot(w2, dir, "1e-empty", theme);
+        w2.Close();
+    }
+
+    /// <summary>열린 확인 창에서 기본 단추를 누른 것과 같다(데모 엔진에서만 쓴다)</summary>
+    private static async Task ClickDefault(MainWindow w)
+    {
+        await Task.Delay(300);
+        w.UpdateLayout();
+        var b = Find(w) ?? throw new InvalidOperationException("기본 단추가 없음");
+        b?.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        static System.Windows.Controls.Button? Find(DependencyObject d)
+        {
+            if (d is System.Windows.Controls.Button { IsDefault: true } b) return b;
+            for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(d); i++)
+                if (Find(System.Windows.Media.VisualTreeHelper.GetChild(d, i)) is { } f) return f;
+            return null;
+        }
+    }
+
+    private static string Summary(SmartScanViewModel vm)
+    {
+        var lines = new List<string> { $"상태 {vm.State} · 스캔 {vm.ScanDuration.TotalSeconds:0.0}초 · 기본 선택 {Sizes.Format(vm.SelectedBytes)} · 지울 수 있는 것 {Sizes.Format(vm.RemovableBytes)} · 못 읽은 곳 {vm.Unreadable.Count}" };
+        foreach (var c in vm.Categories)
+            lines.Add($"{c.Title}: {c.TotalText} · 항목 {c.Items.Count} · 고름 {c.SelectedCount}{(c.IsInfoOnly ? " · 안내만" : "")}");
+        return string.Join(Environment.NewLine, lines);
+    }
+
+    private static async Task Until(Func<bool> condition, TimeSpan timeout)
+    {
+        var end = DateTime.UtcNow + timeout;
+        while (!condition())
+        {
+            if (DateTime.UtcNow > end) throw new TimeoutException("기다리는 상태가 오지 않음");
+            await Task.Delay(100);
+        }
+    }
+
+    private static async Task Shot(Window window, string dir, string name, string theme)
+    {
+        await Task.Delay(900);
+        window.UpdateLayout();
+        await Task.Delay(300);
+        Capture(window, Path.Combine(dir, $"{name}-{theme}.png"));
+    }
+
+    private static void Capture(Window window, string path)
+    {
+        nint hwnd = new WindowInteropHelper(window).Handle;
+        GetWindowRect(hwnd, out RECT r);
+        DwmGetWindowAttribute(hwnd, 9 /* DWMWA_EXTENDED_FRAME_BOUNDS */, out RECT f, Marshal.SizeOf<RECT>());
+        int w = r.Right - r.Left, h = r.Bottom - r.Top;
+        nint screen = GetDC(0);
+        nint mem = CreateCompatibleDC(screen);
+        nint bmp = CreateCompatibleBitmap(screen, w, h);
+        nint old = SelectObject(mem, bmp);
+        // 화면을 복사하지 않는다(다른 창이 찍힐 수 있음). PrintWindow로 이 창만 그린다.
+        PrintWindow(hwnd, mem, 2 /* PW_RENDERFULLCONTENT */);
+        SelectObject(mem, old);
+        var source = Imaging.CreateBitmapSourceFromHBitmap(bmp, 0, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+        var crop = new Int32Rect(f.Left - r.Left, f.Top - r.Top, f.Right - f.Left, f.Bottom - f.Top);
+        BitmapSource final = crop.Width > 0 && crop.Height > 0 && crop.X >= 0 && crop.Y >= 0 && crop.X + crop.Width <= w && crop.Y + crop.Height <= h
+            ? new CroppedBitmap(source, crop) : source;
+        using (var stream = File.Create(path))
+        {
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(final));
+            encoder.Save(stream);
+        }
+        DeleteObject(bmp);
+        DeleteDC(mem);
+        ReleaseDC(0, screen);
+    }
+
+    private static string? Arg(string[] args, string name)
+    {
+        int i = Array.IndexOf(args, name);
+        return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+    }
+
+    [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(nint h, out RECT r);
+    [DllImport("user32.dll")] private static extern bool PrintWindow(nint h, nint dc, uint flags);
+    [DllImport("user32.dll")] private static extern nint GetDC(nint h);
+    [DllImport("user32.dll")] private static extern int ReleaseDC(nint h, nint dc);
+    [DllImport("gdi32.dll")] private static extern nint CreateCompatibleDC(nint dc);
+    [DllImport("gdi32.dll")] private static extern nint CreateCompatibleBitmap(nint dc, int w, int h);
+    [DllImport("gdi32.dll")] private static extern nint SelectObject(nint dc, nint o);
+    [DllImport("gdi32.dll")] private static extern bool DeleteObject(nint o);
+    [DllImport("gdi32.dll")] private static extern bool DeleteDC(nint dc);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint h, int attr, out RECT r, int size);
+}
+
+/// <summary>실제 스캔은 하되 정리 · 휴지통 이동은 거부하는 엔진(이 PC에서 캡처할 때)</summary>
+internal sealed class NoCleanEngine(ISweeplyEngine inner) : ISweeplyEngine
+{
+    public int Refused { get; private set; }
+    public string ProfilePath => inner.ProfilePath;
+    public JunkScanResult ScanJunk(Func<bool> isCancelled) => inner.ScanJunk(isCancelled);
+    public LargeFileScanResult ScanLargeFiles(long minimumSize, Func<bool> isCancelled) => inner.ScanLargeFiles(minimumSize, isCancelled);
+
+    public CleanReport Clean(IReadOnlySet<string> itemIds, JunkScanResult result, Func<bool> isCancelled)
+    {
+        Refused++;
+        throw new InvalidOperationException("캡처 도구는 정리하지 않는다");
+    }
+
+    public CleanReport MoveToRecycleBin(IReadOnlySet<string> fileIds, LargeFileScanResult result, Func<bool> isCancelled)
+    {
+        Refused++;
+        throw new InvalidOperationException("캡처 도구는 휴지통으로 옮기지 않는다");
+    }
+}
+
+internal sealed class NoLinks : ISystemLinks
+{
+    public void OpenStorageSettings() { }
+    public void Open(Uri uri) { }
+}
+
+internal sealed class MemorySettings : ISettingsStore
+{
+    private AppSettings _s = new();
+    public AppSettings Load() => _s;
+    public void Save(AppSettings settings) => _s = settings;
+}
+
+internal sealed class NoUpdates : IUpdateSource
+{
+    public Task<ReleaseInfo?> LatestAsync(CancellationToken cancel) => Task.FromResult<ReleaseInfo?>(null);
+}

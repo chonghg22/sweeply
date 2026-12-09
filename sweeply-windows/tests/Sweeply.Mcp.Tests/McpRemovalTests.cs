@@ -89,6 +89,56 @@ public class McpRemovalTests
     }
 
     [Fact]
+    public void RecycleBinIsOptInAndShowsThePermanentWarningBeforeCancellation()
+    {
+        using var h = new McpHarness(ConfirmationOutcome.Cancelled);
+        var (file, _, _) = h.MakeJunk();
+        var tools = new ToolKit(new McpEnvironment
+        {
+            Locations = h.Fp.Locations,
+            Cleaner = new Cleaner(h.Fp.Locations, h.Trasher),
+            Confirmer = h.Confirmer,
+        });
+        var bin = new JunkItem
+        {
+            Id = @"recycleBin:C:\", Category = JunkCategory.recycleBin, Name = JunkScanner.RecycleBinName(@"C:\"),
+            DisplayPath = @"C:\$Recycle.Bin", Safety = Safety.caution, Size = 2048, FileCount = 1,
+            Note = JunkScanner.RecycleBinNote,
+        };
+        var other = new JunkItem
+        {
+            Id = "cache", Category = JunkCategory.crashDumps, Name = "Fixture", DisplayPath = file,
+            Safety = Safety.caution, Size = 5000, FileCount = 1, Targets = [file], Root = Path.GetDirectoryName(file),
+        };
+        var now = tools.Env.Now();
+        var scanned = new JunkScanResult { ScannedAt = now, Items = [other, bin] };
+        var store = tools.Store.Add(StoredScan.Kinds.junk, "junk", "j", [other.Id, bin.Id], now, tools.Env.ScanLifetime, junk: scanned);
+        Assert.True(bin.IsRemovable);
+        Assert.False(bin.IsSelectedByDefault);
+
+        var args = Args(store.Id, store.ServerIds[other.Id], store.ServerIds[bin.Id]);
+        ToolOutput Call() => tools.Call("clean_junk", args, new CallContext());
+        Assert.Contains("allow_caution: true", Call().Structured["error"]!.GetValue<string>());
+        Assert.Empty(h.Confirmer.Requests);
+        args["allow_caution"] = true;
+        var preview = Call().Structured;
+        Assert.Equal("preview", preview["status"]!.GetValue<string>());
+        Assert.Equal("delete_permanently", preview["action"]!.GetValue<string>());
+        Assert.Contains("영구 삭제", preview["warnings"]!.AsArray()[1]!.GetValue<string>());
+        Assert.Empty(h.Confirmer.Requests);
+
+        args["confirm_token"] = preview["confirm_token"]!.GetValue<string>();
+        var cancelled = Call().Structured;
+        Assert.Equal("cancelled", cancelled["status"]!.GetValue<string>());
+        Assert.Equal("user_cancelled", cancelled["reason"]!.GetValue<string>());
+        var request = Assert.Single(h.Confirmer.Requests);
+        Assert.True(request.Permanent);
+        Assert.StartsWith("휴지통 비우기", request.Lines[0].Name);
+        Assert.Contains("영구 삭제", request.Warnings[0]);
+        Assert.True(File.Exists(file));
+    }
+
+    [Fact]
     public void UnavailableDialogIsAlwaysARefusal()
     {
         using var h = new McpHarness(ConfirmationOutcome.Unavailable);

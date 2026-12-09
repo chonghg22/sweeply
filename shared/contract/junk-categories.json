@@ -110,7 +110,7 @@
     {
       "id": "recycleBin",
       "title": "휴지통",
-      "description": "휴지통에 버린 파일입니다. 비우면 되돌릴 수 없습니다(1단계는 용량만).",
+      "description": "휴지통에 버린 파일입니다. 비우면 되돌릴 수 없습니다. 셸의 휴지통 비우기로만 비웁니다.",
       "platforms": [
         "windows"
       ]
