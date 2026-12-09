@@ -6,7 +6,6 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Sweeply.Core;
-using Sweeply.Core.Elevation;
 using Sweeply.TestKit;
 using Sweeply.Ui.Uninstall;
 
@@ -16,7 +15,6 @@ namespace Sweeply.Ui.Preview;
 /// 앱 제거 화면 미리보기 · 캡처.
 /// <code>Sweeply.Ui.Preview.exe --screen list|store|progress|leftovers|confirm|done|declined --theme light|dark [--out x.png] [--height 1000]</code>
 /// 가짜 앱 Lumen Notes를 임시 폴더 · HKCU 시험 키에 "설치"하고 실제 엔진으로 흐름을 돌린다. 이 PC의 실제 앱은 목록 · 상세에만 보이고 제거하지 않는다.
-/// 관리자 항목: 실제 UAC 창은 띄우지 않는다 — "declined"는 UAC에서 '아니요'를 누른 것을 띄우기 입구에서 흉내 낸다.
 /// 정리(done): 임시 폴더 안 가짜 앱 파일만 실제 휴지통으로 옮기고, 시험 키만 .reg 백업 뒤 지운다.
 /// </summary>
 public static class Program
@@ -41,12 +39,12 @@ public static class Program
             {
                 string uninstaller = FakeApp.BuiltExe(@"tests\Sweeply.FakeUninstaller", "Sweeply.FakeUninstaller.exe");
                 fake = new FakeApp(uninstaller, screen == "progress" ? "--wait 30" : "--wait 1");
-                var engine = new PreviewEngine(fake, declineUac: screen == "declined");
+                var engine = new PreviewEngine(fake);
                 var vm = new UninstallViewModel(engine);
                 var page = new AppsUninstallPage(vm);
                 var window = Shell.Create(page, height);
                 window.Show();
-                await Drive(vm, screen, engine);
+                await Drive(vm, screen);
                 if (output is not null)
                 {
                     await Task.Delay(1500);
@@ -69,7 +67,7 @@ public static class Program
         return code;
     }
 
-    private static async Task Drive(UninstallViewModel vm, string screen, PreviewEngine engine)
+    private static async Task Drive(UninstallViewModel vm, string screen)
     {
         await vm.RefreshAsync();
         var lumen = vm.Apps.First(a => a.ProductCode == FakeApp.ProductCode);
@@ -89,17 +87,9 @@ public static class Program
         await run;
         if (vm.Stage != UninstallStage.Leftovers) throw new InvalidOperationException($"남은 흔적 단계로 가지 못함: {vm.Stage} {vm.RunResult}");
         if (screen == "leftovers") return;
-        if (screen is "confirm" or "declined")
-        {
-            // 관리자 항목 중 정확히 일치(Program Files · 모든 사용자 키)를 고른다 — 기본은 해제
-            foreach (var i in vm.Scan!.Items.Where(i => i.RequiresAdmin && i.Confidence == LeftoverConfidence.exact
-                                                        && !i.Display.Contains("ProgramData") && !i.Display.EndsWith(@"\Lumen Labs")))
-                vm.Toggle(i.Id, true);
-        }
         vm.AskClean();
         if (screen is "confirm" or "confirm-user") return;
         await vm.ConfirmCleanAsync();
-        _ = engine;
     }
 
     private static string? Arg(string[] args, string name)
@@ -115,13 +105,10 @@ internal sealed class PreviewEngine : IUninstallEngine
     private readonly FakeApp _fake;
     private readonly UninstallEngine _inner;
 
-    public PreviewEngine(FakeApp fake, bool declineUac)
+    public PreviewEngine(FakeApp fake)
     {
         _fake = fake;
-        // UAC: 미리보기는 실제 UAC 창을 띄우지 않는다. declined는 사용자가 '아니요'를 누른 것과 같은 지점(띄우기 입구)에서 거절을 흉내 낸다.
-        var elevation = new ElevationClient(_ => declineUac ? throw new LaunchDeclinedException()
-            : throw new InvalidOperationException("미리보기에서는 관리자 도우미를 띄우지 않음"), ElevationPipe.AdminOnlySddl);
-        _inner = new UninstallEngine(fake.Env, () => AppInventory.Scan(fake.Roots, includeMsix: false), elevation);
+        _inner = UninstallEngine.CreateForUser(fake.Env);
     }
 
     private bool IsFake(AppEntry a) => a.ProductCode is FakeApp.ProductCode or FakeApp.SyncProductCode && a.Source == AppSource.win32User;
@@ -143,7 +130,6 @@ internal sealed class PreviewEngine : IUninstallEngine
     public RemovalVerdict Check(AppEntry app) => IsFake(app) ? _inner.Check(app) : RemovalVerdict.stillInstalled;
     public Task<LeftoverScanResult> ScanAsync(AppEntry app) => _inner.ScanAsync(app);
     public Task<LeftoverCleanReport> CleanUserAsync(LeftoverScanResult scan, IReadOnlySet<string> ids) => _inner.CleanUserAsync(scan, ids);
-    public Task<AdminCleanResult> CleanAdminAsync(LeftoverScanResult scan, IReadOnlySet<string> ids) => _inner.CleanAdminAsync(scan, ids);
     public void OpenRecycleBin() { }
     public void OpenFolder(string path) { }
 }

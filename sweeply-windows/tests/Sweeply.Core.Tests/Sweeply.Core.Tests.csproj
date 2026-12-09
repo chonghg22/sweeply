@@ -15,14 +15,14 @@
     <ProjectReference Include="..\..\src\Sweeply.Scan\Sweeply.Scan.csproj" />
     <!-- 앱 제거 화면의 뷰모델 흐름 시험(WPF 형식은 만들지 않는다) -->
     <ProjectReference Include="..\..\src\Sweeply.Ui.Uninstall\Sweeply.Ui.Uninstall.csproj" />
-    <!-- 빌드 순서만(가짜 제거 프로그램 · UAC 도우미 exe를 종단 시험이 띄운다) -->
+    <!-- 빌드 순서만(가짜 제거 프로그램을 종단 시험이 띄운다) -->
     <ProjectReference Include="..\Sweeply.FakeUninstaller\Sweeply.FakeUninstaller.csproj" ReferenceOutputAssembly="false" />
-    <ProjectReference Include="..\..\src\Sweeply.Elevate\Sweeply.Elevate.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\..\src\Sweeply.Core\Elevation\*.cs" Link="Deferred\%(Filename)%(Extension)" />
     <Compile Include="..\TestKit\FakeApp.cs" Link="TestKit\FakeApp.cs" />
   </ItemGroup>
   <ItemGroup>

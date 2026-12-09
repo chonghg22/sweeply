@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
     앱 제거 화면 미리보기 · 캡처(시험 도구). 가짜 앱(임시 폴더 + HKCU\Software\SweeplyTests 시험 키 + 가짜 제거 프로그램)으로
-    실제 엔진(Uninstaller · LeftoverScanner · Cleaner · ElevationClient)을 돌린다. 실제 앱은 목록에만 보이고 제거하지 않는다.
+    실제 엔진(Uninstaller · LeftoverScanner · Cleaner)을 돌린다. 실제 앱은 목록에만 보이고 제거하지 않는다.
   -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>

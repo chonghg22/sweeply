@@ -25,7 +25,7 @@ public sealed class AppServices
     public required IUpdateSource Updates { get; init; }
     public IUninstallEngine Uninstall
     {
-        get => _uninstall ??= UninstallEngine.CreateUserPreview(LeftoverEnvironment.Current);
+        get => _uninstall ??= UninstallEngine.Current;
         init => _uninstall = value;
     }
     public McpConnector Connector

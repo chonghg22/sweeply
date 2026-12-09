@@ -1,13 +1,12 @@
-using Sweeply.Core.Elevation;
 using Sweeply.TestKit;
 using Sweeply.Ui.Uninstall;
 
 namespace Sweeply.Core.Tests;
 
-/// <summary>앱 제거 화면의 뷰모델 흐름(가짜 앱 · 가짜 휴지통 · UAC 거절 흉내).</summary>
+/// <summary>앱 제거 화면의 뷰모델 흐름(가짜 앱 · 가짜 휴지통).</summary>
 public class UninstallViewModelTests
 {
-    private sealed class TestEngine(FakeApp app, Func<string, LaunchedProcess> launch) : IUninstallEngine
+    private sealed class TestEngine(FakeApp app) : IUninstallEngine
     {
         private readonly string _bin = Path.Combine(app.Base, "bin");
         public Task<AppInventoryResult> ListAppsAsync() => Task.FromResult(AppInventory.Scan(app.Roots, includeMsix: false));
@@ -18,17 +17,15 @@ public class UninstallViewModelTests
         public Task<LeftoverScanResult> ScanAsync(AppEntry a) => Task.FromResult(new LeftoverScanner(app.Env).Scan(AppIdentity.From(a)));
         public Task<LeftoverCleanReport> CleanUserAsync(LeftoverScanResult scan, IReadOnlySet<string> ids) =>
             Task.FromResult(new Cleaner(app.Env, new FakeTrasher(_bin)).CleanLeftovers(ids, scan, admin: false));
-        public Task<AdminCleanResult> CleanAdminAsync(LeftoverScanResult scan, IReadOnlySet<string> ids) =>
-            new ElevationClient(launch, ElevationPipe.AdminOnlySddl).CleanAsync(scan, ids);
         public void OpenRecycleBin() { }
         public void OpenFolder(string path) { }
     }
 
     [Fact]
-    public async Task FlowDefaultsAndDeclinedUac()
+    public async Task ConfirmationKeepsAdministratorItemsOutOfUserCleanup()
     {
         using var app = new FakeApp(FakeApp.BuiltExe(@"tests\Sweeply.FakeUninstaller", "Sweeply.FakeUninstaller.exe"));
-        var vm = new UninstallViewModel(new TestEngine(app, _ => throw new LaunchDeclinedException()));
+        var vm = new UninstallViewModel(new TestEngine(app));
         await vm.RefreshAsync();
         vm.Select(vm.Apps.Single(a => a.ProductCode == FakeApp.ProductCode));
         Assert.True(vm.Plan!.CanRun);
@@ -47,9 +44,10 @@ public class UninstallViewModelTests
         Assert.Equal(scan.DefaultSelection.Order(), vm.Selection.Order());
         Assert.DoesNotContain(vm.SelectedItems, i => i.RequiresAdmin || i.Confidence != LeftoverConfidence.exact);
 
-        // 관리자 항목 하나를 고르고 정리 — UAC 거절 → 사용자 항목만 정리, 관리자 항목은 건너뜀으로 남는다
+        // 스캔 결과에 관리자 항목이 들어와도 사용자 정리 선택에 포함되지 않는다.
         var adminItem = scan.Items.First(i => i.RequiresAdmin && i.Kind == LeftoverKind.folder && i.Confidence == LeftoverConfidence.exact);
         vm.Toggle(adminItem.Id, true);
+        Assert.DoesNotContain(adminItem.Id, vm.Selection);
         vm.AskClean();
         Assert.Equal(UninstallViewModel.Dialog.ConfirmClean, vm.OpenDialog);
         vm.CloseDialog();
@@ -60,18 +58,16 @@ public class UninstallViewModelTests
         vm.AskClean();
         await vm.ConfirmCleanAsync();
         Assert.Equal(UninstallStage.Done, vm.Stage);
-        Assert.Equal(AdminCleanStatus.Declined, vm.AdminResult!.Status);
-        Assert.Equal([adminItem.Id], vm.AdminSkipped.Select(i => i.Id));
         Assert.All(vm.UserReport!.Outcomes, o => Assert.True(o.Done, o.Reason));
         Assert.True(Directory.Exists(adminItem.Location));
-        Assert.Single(vm.BackupPaths);
+        Assert.True(File.Exists(vm.UserReport.BackupPath));
         // 고르지 않은 곳(이름만 비슷 · 함께 쓰는 곳)은 그대로
         Assert.True(File.Exists(app.Local(@"LumenUpdater\updater.ini")));
         Assert.Contains(vm.Untouched, i => i.Confidence == LeftoverConfidence.shared);
     }
 
     [Fact]
-    public async Task UserPreviewKeepsMachineUninstallAndAdminCleanupOutOfTheEngine()
+    public async Task UserReleaseGuidesMachineRemovalAndScansOnlyUserLeftovers()
     {
         string exe = FakeApp.BuiltExe(@"tests\Sweeply.FakeUninstaller", "Sweeply.FakeUninstaller.exe");
         using var app = new FakeApp(exe);
@@ -84,20 +80,18 @@ public class UninstallViewModelTests
             registration.SetValue("UninstallString", $"\"{exe}\"");
         }
         var machine = user with { Source = AppSource.win32Machine64, KeyName = key, Name = "Fixture Machine" };
-        var preview = UninstallEngine.CreateUserPreview(app.Env);
-        var plan = new Uninstaller(app.Env).Plan(machine);
-        Assert.True(plan.CanRun);
-        Assert.False(preview.Plan(machine).CanRun);
-        Assert.Equal(UninstallStatus.Failed, (await preview.RunAsync(plan, null, TestContext.Current.CancellationToken)).Status);
+        var preview = UninstallEngine.CreateForUser(app.Env);
+        var plan = preview.Plan(machine);
+        Assert.False(plan.CanRun);
+        Assert.Equal(Uninstaller.WindowsRemovalGuide, plan.Note);
+        var blocked = await preview.RunAsync(plan with { Kind = UninstallKind.executable, Executable = exe }, null, TestContext.Current.CancellationToken);
+        Assert.Equal(UninstallStatus.RequiresAdministrator, blocked.Status);
         Assert.True(File.Exists(app.MainExe));
 
         app.SimulateUninstall();
         var scan = await preview.ScanAsync(user);
         Assert.NotEmpty(scan.Items);
         Assert.DoesNotContain(scan.Items, item => item.RequiresAdmin);
-        var admin = await preview.CleanAdminAsync(scan, new HashSet<string>());
-        Assert.Equal(AdminCleanStatus.Failed, admin.Status);
-        Assert.Null(admin.Report);
     }
 
     [Fact]
@@ -106,7 +100,7 @@ public class UninstallViewModelTests
         using var app = new FakeApp(FakeApp.BuiltExe(@"tests\Sweeply.FakeUninstaller", "Sweeply.FakeUninstaller.exe"));
         using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(app.UninstallKey, writable: true)!)
             k.SetValue("UninstallString", @"cmd.exe /c rd /s /q C:\");
-        var vm = new UninstallViewModel(new TestEngine(app, _ => throw new LaunchDeclinedException()));
+        var vm = new UninstallViewModel(new TestEngine(app));
         await vm.RefreshAsync();
         vm.Select(vm.Apps.Single(a => a.ProductCode == FakeApp.ProductCode));
         Assert.False(vm.Plan!.CanRun);

@@ -4,7 +4,6 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Sweeply.Core;
-using Sweeply.Core.Elevation;
 using static Sweeply.Ui.Uninstall.Ui;
 
 namespace Sweeply.Ui.Uninstall;
@@ -58,7 +57,7 @@ public sealed class AppsUninstallPage : UserControl
                 UninstallStage.Running => Progress(),
                 UninstallStage.Scanning => Busy(1, "남은 흔적을 찾는 중", "이름 · 게시자 · 설치 경로 · 제품 코드로 찾아요. 찾기는 아무것도 지우지 않아요."),
                 UninstallStage.Leftovers => new LeftoversView(Model),
-                UninstallStage.Cleaning => Busy(2, "정리하는 중", "파일은 휴지통으로 옮기고, 레지스트리는 .reg로 백업한 뒤 지워요. 관리자 항목이 있으면 Windows가 권한을 물어요."),
+                UninstallStage.Cleaning => Busy(2, "정리하는 중", "파일은 휴지통으로 옮기고, 레지스트리는 .reg로 백업한 뒤 지워요."),
                 _ => Done(),
             };
         }
@@ -160,8 +159,6 @@ public sealed class AppsUninstallPage : UserControl
         body.Children.Add(Code(plan.DisplayCommand).M(0, 4, 0, 12));
         if (plan.RunningProcesses.Count > 0)
             body.Children.Add(InfoBar($"{string.Join(", ", plan.RunningProcesses.Take(3))}이(가) 실행 중이에요.", "먼저 앱을 종료하면 제거 프로그램이 깔끔하게 끝나요.", "caution"));
-        if (!store && app.IsMachineWide)
-            body.Children.Add(InfoBar("", "모든 사용자용 앱이라 Windows가 관리자 권한을 물을 수 있어요(사용자 계정 컨트롤).", "neutral"));
         var ok = Btn(store ? "제거" : "제거 프로그램 열기", accent: true, click: () => _ = Model.StartUninstallAsync());
         ok.IsDefault = true;
         var cancel = Btn("취소", click: Model.CloseDialog);
@@ -229,7 +226,7 @@ public sealed class AppsUninstallPage : UserControl
         {
             var (title, kind) = r.Status switch
             {
-                UninstallStatus.Declined => ("권한 요청을 거절해서 제거하지 않았어요", "caution"),
+                UninstallStatus.RequiresAdministrator => ("관리자 권한이 필요한 제거예요", "caution"),
                 UninstallStatus.StoppedWaiting => ("기다리기를 그만뒀어요", "neutral"),
                 UninstallStatus.Failed => ("제거하지 못했어요", "critical"),
                 _ => ("앱이 아직 설치돼 있어요", "caution"),
@@ -253,28 +250,15 @@ public sealed class AppsUninstallPage : UserControl
         long trashed = done.Where(o => o.Kind != LeftoverKind.registryKey).Sum(o => o.Bytes);
         int moved = done.Count(o => o.Kind != LeftoverKind.registryKey);
         int keys = done.Count(o => o.Kind == LeftoverKind.registryKey);
-        bool declined = Model.AdminResult?.Status == AdminCleanStatus.Declined;
-        bool adminFailed = Model.AdminResult?.Status == AdminCleanStatus.Failed;
-        int skipped = failed.Count + Model.AdminSkipped.Count;
 
         var page = new StackPanel { Margin = new Thickness(36, 28, 36, 24) };
         page.Children.Add(Header("앱 제거", "정리를 마쳤어요", Btn("앱 목록으로", "", click: () => _ = Model.BackToListAsync())));
         page.Children.Add(Stepper(3));
-        bool warn = declined || adminFailed;
-        var big = Row(Glyph(warn ? "" : "", 40, warn ? "SystemFillColorCautionBrush" : "SystemFillColorSuccessBrush").M(4, 0, 4, 0), V(
-            T(warn ? $"{AppNames.CleanName(app.Name)}을(를) 정리했어요 · 관리자 항목은 건너뜀" : $"{AppNames.CleanName(app.Name)}과(와) 남은 흔적을 정리했어요", "Subtitle"),
-            T($"휴지통으로 {Bytes(trashed)}({moved}개) 옮김 · 레지스트리 키 {keys}개 삭제(.reg 백업){(skipped > 0 ? $" · 건너뜀 {skipped}개" : "")}", "Body")
+        var big = Row(Glyph("", 40, "SystemFillColorSuccessBrush").M(4, 0, 4, 0), V(
+            T($"{AppNames.CleanName(app.Name)}과(와) 남은 흔적을 정리했어요", "Subtitle"),
+            T($"휴지통으로 {Bytes(trashed)}({moved}개) 옮김 · 레지스트리 키 {keys}개 삭제(.reg 백업){(failed.Count > 0 ? $" · 건너뜀 {failed.Count}개" : "")}", "Body")
                 .Fg("TextFillColorSecondaryBrush").M(0, 4, 0, 0)), null);
         page.Children.Add(Card(big, new Thickness(20, 18, 20, 18)));
-
-        if (declined || adminFailed)
-        {
-            string list = string.Join(" · ", Model.AdminSkipped.Take(3).Select(i => i.Display)) + (Model.AdminSkipped.Count > 3 ? " …" : "");
-            page.Children.Add(InfoBar(declined ? $"권한 요청을 거절해서 관리자 항목 {Model.AdminSkipped.Count}개는 건너뛰었어요."
-                    : $"관리자 항목 {Model.AdminSkipped.Count}개를 정리하지 못했어요.",
-                $"{list} — 아무것도 바뀌지 않았어요.{(declined ? " 지금 다시 정리하면 Windows가 한 번 더 물어요." : " " + Model.AdminResult?.Message)}",
-                "caution", Btn("관리자 항목만 다시 정리…", "", click: () => _ = Model.RetryAdminAsync())).M(0, 4, 0, 0));
-        }
 
         page.Children.Add(T("되돌리는 방법", "SectionHeader"));
         page.Children.Add(Card(Row(Glyph("", 20).M(4, 0, 0, 0), V(
@@ -282,20 +266,19 @@ public sealed class AppsUninstallPage : UserControl
             T($"휴지통을 열어 항목을 고르고 ‘선택한 항목 복원’을 누르면 원래 자리로 돌아가요. 공간은 휴지통을 비워야 생겨요(지금 비우면 {Bytes(trashed)}).", "Secondary")
                 .Also(t => t.TextWrapping = TextWrapping.Wrap).M(0, 2, 0, 0)),
             Btn("휴지통 열기", "", click: Model.OpenRecycleBin))));
-        foreach (var backup in Model.BackupPaths)
+        if (Model.UserReport?.BackupPath is { } backup)
         {
             page.Children.Add(Card(Row(Glyph("", 20).M(4, 0, 0, 0), V(
                 T("레지스트리 → .reg 백업 파일 실행", "BodyStrong"),
-                T($"백업 파일을 두 번 누르고 ‘예’를 고르면 지운 키가 그대로 돌아와요.{(backup.Contains(@"\SystemProfile\", StringComparison.OrdinalIgnoreCase) || Model.AdminResult?.Report?.BackupPath == backup ? " 관리자 항목 백업이라 되돌릴 때 Windows가 관리자 권한을 물어요." : "")}", "Secondary")
+                T("백업 파일을 두 번 누르고 ‘예’를 고르면 지운 키가 그대로 돌아와요.", "Secondary")
                     .Also(t => t.TextWrapping = TextWrapping.Wrap).M(0, 2, 0, 0),
                 Code(backup).Also(c => c.HorizontalAlignment = HorizontalAlignment.Left).M(0, 8, 0, 0)),
                 Btn("백업 폴더 열기", "", click: () => Model.OpenFolder(System.IO.Path.GetDirectoryName(backup)!)))));
         }
 
-        var leftover = failed.Where(f => !Model.AdminSkipped.Any(a => a.Id == f.Id)).ToList();
         var untouched = Model.Untouched.ToList();
-        if (leftover.Count > 0 || untouched.Count > 0) page.Children.Add(T("남은 것", "SectionHeader"));
-        foreach (var g in leftover.GroupBy(f => f.Reason ?? "건너뜀").Take(4))
+        if (failed.Count > 0 || untouched.Count > 0) page.Children.Add(T("남은 것", "SectionHeader"));
+        foreach (var g in failed.GroupBy(f => f.Reason ?? "건너뜀").Take(4))
             page.Children.Add(InfoBar($"{g.Key} {g.Count()}개:", string.Join(" · ", g.Take(2).Select(x => x.Display)) + (g.Count() > 2 ? " …" : ""), "neutral"));
         if (untouched.Count > 0)
         {

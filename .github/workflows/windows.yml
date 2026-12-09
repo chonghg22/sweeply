@@ -112,7 +112,7 @@ jobs:
         run: |
           $p = "tests/Sweeply.Ui.Preview/bin/Release/net10.0-windows10.0.19041.0/Sweeply.Ui.Preview.exe"
           New-Item -ItemType Directory -Force screens | Out-Null
-          foreach ($s in 'list', 'leftovers', 'confirm', 'done', 'declined') {
+          foreach ($s in 'list', 'leftovers', 'confirm', 'done') {
             $proc = Start-Process -FilePath $p -ArgumentList '--screen', $s, '--theme', 'light', '--height', '1100', '--out', "screens/$s.png" -PassThru -Wait
             if ($proc.ExitCode -ne 0 -or -not (Test-Path "screens/$s.png")) { Write-Error "미리보기 $s 실패"; exit 1 }
           }

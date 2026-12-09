@@ -1,14 +1,14 @@
 # Windows 로컬 미리보기 시험
 
-이 디렉터리는 검토용 통합 작업공간에서 Windows 11의 일반 사용자 흐름을 확인한다. ZIP의 앱은 `SweeplyPreviewFixture=true`로 빌드한 시험용 실행 파일이다. 일반 앱의 진입점과 탐색 페이지를 사용하고 서비스만 임시 프로필, 가짜 제거 프로그램, 격리된 설정과 HKCU 시험 키에 연결한다. 일반 앱 빌드에는 이 시험 진입점이 포함되지 않는다.
+이 디렉터리는 Windows 11의 일반 사용자 흐름과 1차 미리보기 패키지를 검증한다. build-zip.ps1의 기본 빌드는 제품 ZIP과 설치 스크립트를 만든다. 아래 명령은 제품과 분리된 시험용 ZIP을 사용한다. ZIP의 앱은 `SweeplyPreviewFixture=true`로 빌드한 시험용 실행 파일이다. 일반 앱의 진입점과 탐색 페이지를 사용하고 서비스만 임시 프로필, 가짜 제거 프로그램, 격리된 설정과 HKCU 시험 키에 연결한다. 일반 앱 빌드에는 이 시험 진입점이 포함되지 않는다.
 
 ## ZIP과 설치
 
-`sweeply-windows`에서 실행한다. 기본 MCP 빌드는 NativeAOT다. Windows SDK가 없는 환경에서는 `-ManagedMcp`로 이 시험에 쓸 자체 포함 관리형 MCP를 명시한다.
+`sweeply-windows`에서 실행한다. 기본 MCP 빌드는 NativeAOT다. Windows SDK가 없는 환경에서는 `-Fixture -ManagedMcp`로 이 시험에 쓸 자체 포함 관리형 MCP를 명시한다.
 
 ```powershell
 $out = Join-Path $env:TEMP ('sweeply-package-' + [guid]::NewGuid().ToString('N'))
-.\tools\local-preview\build-zip.ps1 -OutputDirectory $out -ManagedMcp
+.\tools\local-preview\build-zip.ps1 -OutputDirectory $out -Fixture
 dotnet build tests/Sweeply.FakeUninstaller -c Release
 
 $zip = Join-Path $out 'Sweeply-windows-x64-local-fixture.zip'

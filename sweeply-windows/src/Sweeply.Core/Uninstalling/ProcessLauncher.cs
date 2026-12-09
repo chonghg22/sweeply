@@ -9,8 +9,7 @@ namespace Sweeply.Core;
 /// <list type="bullet">
 /// <item>셸을 거치지 않는다: <c>CreateProcessW</c>에 실행 파일 절대 경로를 <c>lpApplicationName</c>으로 따로 준다(검색 경로 · 확장자 연결 · <c>cmd</c> 해석 없음).</item>
 /// <item>실행 파일은 실제로 있는 <c>.exe</c> 절대 경로여야 한다.</item>
-/// <item>제거 프로그램이 관리자 권한을 요구하면(<c>ERROR_ELEVATION_REQUIRED</c>) 같은 실행 파일을 <c>ShellExecuteExW("runas")</c>로 띄운다 —
-///   Windows가 UAC 창을 띄운다. 셸 동사는 <c>runas</c> 하나, 파일은 검사한 <c>.exe</c> 절대 경로뿐이다.</item>
+/// <item>관리자 권한이 필요하면 Windows 오류를 반환한다.</item>
 /// <item>작업 개체(Job)에 넣어 제거 프로그램이 띄운 자식(NSIS · Inno가 임시 폴더로 복사해 다시 띄우는 것)이 끝날 때까지 기다린다.</item>
 /// </list>
 /// </summary>
@@ -19,23 +18,17 @@ public sealed partial class LaunchedProcess : IDisposable
     private readonly SafeWaitHandle? _process;
     private readonly nint _job;
     public int ProcessId { get; }
-    /// <summary>UAC로 올려 띄웠다(작업 개체에 넣지 못해 첫 프로세스만 기다린다)</summary>
-    public bool Elevated { get; }
-
-    private LaunchedProcess(SafeWaitHandle process, int pid, nint job, bool elevated)
+    private LaunchedProcess(SafeWaitHandle process, int pid, nint job)
     {
         _process = process;
         ProcessId = pid;
         _job = job;
-        Elevated = elevated;
     }
 
     /// <summary>
     /// <paramref name="exe"/>를 셸 없이 띄운다. <paramref name="arguments"/>는 명령 줄 뒷부분 그대로(실행 파일이 직접 해석한다).
-    /// 관리자 권한이 필요한 실행 파일이면 <paramref name="allowElevation"/>일 때만 UAC로 띄운다.
-    /// 사용자가 UAC를 거절하면 <see cref="LaunchDeclinedException"/>.
     /// </summary>
-    public static LaunchedProcess Start(string exe, string arguments, bool allowElevation)
+    public static LaunchedProcess Start(string exe, string arguments)
     {
         CheckExecutable(exe);
         string cmdLine = "\"" + exe + "\"" + (arguments.Length > 0 ? " " + arguments : "");
@@ -50,12 +43,7 @@ public sealed partial class LaunchedProcess : IDisposable
                 ok = CreateProcessW(exe, p, 0, 0, false, CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | CREATE_NEW_PROCESS_GROUP,
                     0, dir, ref si, out pi);
         }
-        if (!ok)
-        {
-            int err = Marshal.GetLastPInvokeError();
-            if (err == ERROR_ELEVATION_REQUIRED && allowElevation) return StartElevated(exe, arguments);
-            throw new Win32Exception(err);
-        }
+        if (!ok) throw new Win32Exception(Marshal.GetLastPInvokeError());
         nint job = CreateJobObjectW(0, null);
         if (job != 0 && !AssignProcessToJobObject(job, pi.hProcess))
         {
@@ -64,31 +52,7 @@ public sealed partial class LaunchedProcess : IDisposable
         }
         ResumeThread(pi.hThread);
         CloseHandle(pi.hThread);
-        return new LaunchedProcess(new SafeWaitHandle(pi.hProcess, ownsHandle: true), pi.dwProcessId, job, elevated: false);
-    }
-
-    /// <summary>UAC로 올려 띄운다(<c>ShellExecuteExW</c>, 동사 <c>runas</c>). 사용자가 거절하면 <see cref="LaunchDeclinedException"/>.</summary>
-    public static LaunchedProcess StartElevated(string exe, string arguments)
-    {
-        CheckExecutable(exe);
-        var info = new SHELLEXECUTEINFOW
-        {
-            cbSize = Marshal.SizeOf<SHELLEXECUTEINFOW>(),
-            fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
-            lpVerb = "runas",
-            lpFile = exe,
-            lpParameters = arguments,
-            lpDirectory = Path.GetDirectoryName(exe),
-            nShow = 1, // SW_SHOWNORMAL
-        };
-        if (!ShellExecuteExW(ref info))
-        {
-            int err = Marshal.GetLastPInvokeError();
-            if (err == ERROR_CANCELLED) throw new LaunchDeclinedException();
-            throw new Win32Exception(err);
-        }
-        if (info.hProcess == 0) throw new Win32Exception(ERROR_INVALID_HANDLE, "올린 프로세스 핸들을 받지 못함");
-        return new LaunchedProcess(new SafeWaitHandle(info.hProcess, ownsHandle: true), GetProcessId(info.hProcess), 0, elevated: true);
+        return new LaunchedProcess(new SafeWaitHandle(pi.hProcess, ownsHandle: true), pi.dwProcessId, job);
     }
 
     private static void CheckExecutable(string exe)
@@ -204,13 +168,13 @@ public sealed partial class LaunchedProcess : IDisposable
     public static void OpenFolderInExplorer(string folder)
     {
         if (!PathSyntax.TryNormalize(folder, out var n, out _) || !Directory.Exists(n)) throw new DirectoryNotFoundException(folder);
-        using var launched = Start(ExplorerPath, "\"" + n + "\"", allowElevation: false);
+        using var launched = Start(ExplorerPath, "\"" + n + "\"");
     }
 
     /// <summary>탐색기로 휴지통을 연다.</summary>
     public static void OpenRecycleBin()
     {
-        using var launched = Start(ExplorerPath, "shell:RecycleBinFolder", allowElevation: false);
+        using var launched = Start(ExplorerPath, "shell:RecycleBinFolder");
     }
 
     private static string ExplorerPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
@@ -220,13 +184,7 @@ public sealed partial class LaunchedProcess : IDisposable
     private const uint CREATE_SUSPENDED = 0x4;
     private const uint CREATE_UNICODE_ENVIRONMENT = 0x400;
     private const uint CREATE_NEW_PROCESS_GROUP = 0x200;
-    private const int ERROR_ELEVATION_REQUIRED = 740;
-    private const int ERROR_CANCELLED = 1223;
-    private const int ERROR_INVALID_HANDLE = 6;
     private const int STILL_ACTIVE = 259;
-    private const uint SEE_MASK_NOCLOSEPROCESS = 0x40;
-    private const uint SEE_MASK_NOASYNC = 0x100;
-    private const uint SEE_MASK_FLAG_NO_UI = 0x400;
     private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -246,24 +204,6 @@ public sealed partial class LaunchedProcess : IDisposable
         public int dwProcessId, dwThreadId;
     }
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct SHELLEXECUTEINFOW
-    {
-        public int cbSize;
-        public uint fMask;
-        public nint hwnd;
-        [MarshalAs(UnmanagedType.LPWStr)] public string? lpVerb;
-        [MarshalAs(UnmanagedType.LPWStr)] public string lpFile;
-        [MarshalAs(UnmanagedType.LPWStr)] public string? lpParameters;
-        [MarshalAs(UnmanagedType.LPWStr)] public string? lpDirectory;
-        public int nShow;
-        public nint hInstApp, lpIDList;
-        [MarshalAs(UnmanagedType.LPWStr)] public string? lpClass;
-        public nint hkeyClass;
-        public uint dwHotKey;
-        public nint hIconOrMonitor, hProcess;
-    }
-
     [StructLayout(LayoutKind.Sequential)]
     private struct JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
     {
@@ -275,9 +215,6 @@ public sealed partial class LaunchedProcess : IDisposable
     private static extern unsafe bool CreateProcessW(string lpApplicationName, char* lpCommandLine, nint lpProcessAttributes,
         nint lpThreadAttributes, bool bInheritHandles, uint dwCreationFlags, nint lpEnvironment, string? lpCurrentDirectory,
         ref STARTUPINFOW lpStartupInfo, out PROCESS_INFORMATION lpProcessInformation);
-
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool ShellExecuteExW(ref SHELLEXECUTEINFOW lpExecInfo);
 
     [LibraryImport("kernel32.dll", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
     private static partial nint CreateJobObjectW(nint lpJobAttributes, string? lpName);
@@ -307,9 +244,6 @@ public sealed partial class LaunchedProcess : IDisposable
     [LibraryImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool GetExitCodeProcess(SafeWaitHandle h, out int code);
-
-    [LibraryImport("kernel32.dll")]
-    private static partial int GetProcessId(nint h);
 
     [LibraryImport("kernel32.dll")]
     private static partial nint OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, int pid);
@@ -342,6 +276,3 @@ public sealed partial class LaunchedProcess : IDisposable
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool SetForegroundWindow(nint hwnd);
 }
-
-/// <summary>사용자가 UAC 창에서 '아니요'를 눌렀다.</summary>
-public sealed class LaunchDeclinedException() : Exception("사용자가 권한 요청을 거절함");

@@ -122,15 +122,16 @@ public class UninstallPlanTests
     }
 
     [Fact]
-    public void MsiexecIsRebuiltFromProductCodeNotFromTheString()
+    public void WindowsInstallerAppIsGuidanceOnly()
     {
         using var app = new FakeApp(FakeUninstaller());
         using (var k = Registry.CurrentUser.OpenSubKey(app.UninstallKey, writable: true)!)
-            k.SetValue("UninstallString", "MsiExec.exe /I" + FakeApp.ProductCode + " TRANSFORMS=evil.mst & calc.exe");
+            k.SetValue("UninstallString", "MsiExec.exe /X " + FakeApp.ProductCode);
         var plan = new Uninstaller(app.Env).Plan(app.Entry());
-        Assert.Equal(UninstallKind.msiexec, plan.Kind);
-        Assert.Equal(Path.Combine(Environment.SystemDirectory, "msiexec.exe"), plan.Executable);
-        Assert.Equal("/x " + FakeApp.ProductCode, plan.Arguments);
+        Assert.Equal(UninstallKind.manual, plan.Kind);
+        Assert.Null(plan.Executable);
+        Assert.Empty(plan.Arguments);
+        Assert.Equal(Uninstaller.WindowsRemovalGuide, plan.Note);
     }
 
     [Theory]
@@ -657,7 +658,7 @@ public class ElevationTests
         {
             pipeName = args.Split(' ')[1];
             // 시험 영역 안의 없는 키 · 없는 파일을 4초 뒤 "지우는" 가짜(아무것도 바꾸지 않는다)
-            var p = LaunchedProcess.Start(FakeUninstaller(), $@"--key Software\SweeplyTests\none --main {Path.Combine(app.Base, "none")} --wait 4", allowElevation: false);
+            var p = LaunchedProcess.Start(FakeUninstaller(), $@"--key Software\SweeplyTests\none --main {Path.Combine(app.Base, "none")} --wait 4");
             _ = Task.Run(async () =>
             {
                 using var c = new System.IO.Pipes.NamedPipeClientStream(".", pipeName!, System.IO.Pipes.PipeDirection.InOut, System.IO.Pipes.PipeOptions.Asynchronous);
@@ -702,7 +703,7 @@ public class ElevationTests
         if (Environment.GetEnvironmentVariable("SWEEPLY_TEST_ELEVATED") != "1") Assert.Skip("관리자 시험은 명시적으로 켰을 때만 실행");
         Assert.True(IsElevated(), "관리자 시험에는 관리자 러너가 필요함");
         string helper = FakeApp.BuiltExe(@"src\Sweeply.Elevate", "sweeply-elevate.exe");
-        var client = new ElevationClient(args => LaunchedProcess.Start(helper, args, allowElevation: false), ElevationPipe.AdminOnlySddl);
+        var client = new ElevationClient(args => LaunchedProcess.Start(helper, args), ElevationPipe.AdminOnlySddl);
         // 이 PC에 없는 앱 + 위조 ID → 도우미가 다시 찾고 거부
         var fakeScan = new LeftoverScanResult
         {

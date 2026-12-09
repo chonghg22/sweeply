@@ -29,8 +29,8 @@ public enum UninstallStatus
     StillInstalled,
     /// <summary>사용자가 기다리기를 그만뒀다</summary>
     StoppedWaiting,
-    /// <summary>사용자가 UAC 창에서 거절했다(아무것도 바뀌지 않음)</summary>
-    Declined,
+    /// <summary>관리자 권한이 필요한 제거는 Windows 설정으로 안내한다.</summary>
+    RequiresAdministrator,
     /// <summary>실행할 수 없었다</summary>
     Failed,
 }
@@ -39,16 +39,29 @@ public sealed record UninstallResult(UninstallStatus Status, string? Message = n
 
 /// <summary>
 /// 공식 제거 프로그램 실행. Win32는 레지스트리의 <c>UninstallString</c>을 <b>실행 직전에 다시 읽고</b> 셸 없이 띄운다(<see cref="LaunchedProcess"/>).
-/// msiexec는 명령 문자열을 쓰지 않고 <c>%SystemRoot%\System32\msiexec.exe /x {제품 코드}</c>를 직접 만든다.
+/// 컴퓨터 전체 설치와 Windows Installer 패키지는 Windows 설정에서 제거하도록 안내한다.
 /// 해석이 필요한 명령(<c>cmd</c> · <c>rundll32</c> · 스크립트 · 따옴표 없는 공백 경로 …)은 실행하지 않고 안내만 한다.
 /// MSIX는 현재 사용자에서만 제거한다(<see cref="MsixRemover"/>). 끝나면 앱이 정말 사라졌는지 다시 확인한다.
 /// </summary>
 public sealed class Uninstaller(LeftoverEnvironment environment)
 {
     private readonly LeftoverEnvironment _env = environment;
+    internal const string WindowsRemovalGuide = "설정 › 앱 › 설치된 앱에서 직접 제거하세요.";
+    private const int ErrorElevationRequired = 740;
+
+    private static bool IsUserRemoval(UninstallPlan plan) => (plan.App.Source, plan.Kind) is
+        (AppSource.win32User, UninstallKind.executable) or (AppSource.msix, UninstallKind.msixPackage);
 
     /// <summary>제거 방법을 정한다(실행하지 않는다). Win32 앱은 레지스트리에서 다시 읽은 값으로 정한다.</summary>
     public UninstallPlan Plan(AppEntry app)
+    {
+        var plan = Describe(app);
+        return plan.CanRun && !IsUserRemoval(plan)
+            ? plan with { Kind = UninstallKind.manual, Executable = null, Arguments = "", Note = WindowsRemovalGuide }
+            : plan;
+    }
+
+    private UninstallPlan Describe(AppEntry app)
     {
         var running = app.InstallLocation is { } il ? LaunchedProcess.RunningUnder(il) : [];
         if (app.Source == AppSource.msix)
@@ -126,28 +139,30 @@ public sealed class Uninstaller(LeftoverEnvironment environment)
     /// (화면의 "창 앞으로"). <paramref name="stopWaiting"/>을 취소하면 기다리기만 그만둔다 — 제거 프로그램은 그대로 둔다.
     /// </summary>
     public async Task<UninstallResult> RunAsync(UninstallPlan plan, Action<LaunchedProcess>? started = null, CancellationToken stopWaiting = default,
-        TimeSpan? grace = null, bool allowElevation = true)
+        TimeSpan? grace = null)
     {
         if (!plan.CanRun) return new UninstallResult(UninstallStatus.Failed, plan.Note ?? "실행할 수 없는 제거 방법");
+        if (!IsUserRemoval(plan)) return new UninstallResult(UninstallStatus.RequiresAdministrator, WindowsRemovalGuide);
+        // 확인한 실행 방법이 그대로이고 여전히 제거 가능한 경우에만 실행한다.
+        var again = Plan(plan.App);
+        if (again.Executable != plan.Executable || again.Arguments != plan.Arguments || again.Kind != plan.Kind
+            || !string.Equals(again.DisplayCommand, plan.DisplayCommand, StringComparison.Ordinal))
+            return new UninstallResult(UninstallStatus.Failed, "제거 방법이 확인한 뒤에 바뀌어 실행하지 않음");
         if (plan.Kind == UninstallKind.msixPackage)
         {
             var r = await MsixRemover.RemoveForCurrentUserAsync(plan.App.PackageFullName!, stopWaiting).ConfigureAwait(false);
-            if (r is not null) return new UninstallResult(UninstallStatus.Failed, r);
+            if (r is not null) return new UninstallResult(UninstallStatus.Failed, $"{r}. {WindowsRemovalGuide}");
             return Check(plan.App) == RemovalVerdict.removed ? new UninstallResult(UninstallStatus.Removed)
                 : new UninstallResult(UninstallStatus.StillInstalled, "Windows가 제거를 끝냈다고 했지만 앱이 아직 목록에 있어요");
         }
-        // 실행 직전에 한 번 더: 레지스트리 값이 그 사이에 바뀌었으면 실행하지 않는다
-        var again = Plan(plan.App);
-        if (again.Executable != plan.Executable || again.Arguments != plan.Arguments || again.Kind != plan.Kind)
-            return new UninstallResult(UninstallStatus.Failed, "제거 명령이 확인한 뒤에 바뀌어 실행하지 않음");
         LaunchedProcess process;
         try
         {
-            process = LaunchedProcess.Start(plan.Executable!, plan.Arguments, allowElevation);
+            process = LaunchedProcess.Start(plan.Executable!, plan.Arguments);
         }
-        catch (LaunchDeclinedException)
+        catch (Win32Exception e) when (e.NativeErrorCode == ErrorElevationRequired)
         {
-            return new UninstallResult(UninstallStatus.Declined, "권한 요청을 거절해서 제거 프로그램을 실행하지 않았어요");
+            return new UninstallResult(UninstallStatus.RequiresAdministrator, WindowsRemovalGuide);
         }
         catch (Exception e) when (e is Win32Exception or FileNotFoundException or ArgumentException)
         {
@@ -164,8 +179,7 @@ public sealed class Uninstaller(LeftoverEnvironment environment)
             {
                 return new UninstallResult(UninstallStatus.StoppedWaiting, "기다리기를 그만뒀어요. 제거 프로그램은 계속 열려 있을 수 있어요.");
             }
-            // 키가 사라지는 데 조금 걸리거나(올려 띄운 제거 프로그램은 자식을 못 기다린다) 자식이 남아 있을 수 있다
-            var until = DateTime.UtcNow + (grace ?? TimeSpan.FromSeconds(process.Elevated ? 60 : 10));
+            var until = DateTime.UtcNow + (grace ?? TimeSpan.FromSeconds(10));
             while (true)
             {
                 if (Check(plan.App) == RemovalVerdict.removed) return new UninstallResult(UninstallStatus.Removed, ExitCode: process.ExitCode);

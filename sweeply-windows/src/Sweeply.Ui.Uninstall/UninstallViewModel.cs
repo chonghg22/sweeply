@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using Sweeply.Core;
-using Sweeply.Core.Elevation;
 
 namespace Sweeply.Ui.Uninstall;
 
@@ -24,7 +23,7 @@ public enum AppFilter { All, Desktop, Store }
 
 /// <summary>
 /// 앱 제거 화면의 상태. 흐름: 목록 → (확인) 공식 제거 프로그램 실행 · 끝날 때까지 대기 → 사라졌으면 남은 흔적 찾기 →
-/// 고르기(정확히 일치만 기본 선택) → 정리 전 확인 창(기본 단추 '정리하기') → 사용자 항목은 앱에서, 관리자 항목은 UAC 도우미로 → 완료.
+/// 고르기(정확히 일치만 기본 선택) → 정리 전 확인 창(기본 단추 '정리하기') → 사용자 항목 정리 → 완료.
 /// 화면은 <see cref="Changed"/>를 듣고 다시 그린다.
 /// </summary>
 public sealed class UninstallViewModel : INotifyPropertyChanged
@@ -108,7 +107,7 @@ public sealed class UninstallViewModel : INotifyPropertyChanged
     public enum Dialog { None, ConfirmUninstall, ConfirmClean }
     public Dialog OpenDialog { get; private set; }
     public void AskUninstall() { if (Plan?.CanRun == true) { OpenDialog = Dialog.ConfirmUninstall; Notify(); } }
-    public void AskClean() { if (Selection.Count > 0) { OpenDialog = Dialog.ConfirmClean; Notify(); } }
+    public void AskClean() { if (SelectedItems.Any()) { OpenDialog = Dialog.ConfirmClean; Notify(); } }
     public void CloseDialog() { OpenDialog = Dialog.None; Notify(); }
 
     // ---- ① 실행 ----
@@ -178,62 +177,32 @@ public sealed class UninstallViewModel : INotifyPropertyChanged
 
     public void Toggle(string id, bool on)
     {
-        if (on) Selection.Add(id); else Selection.Remove(id);
+        if (on && Scan?.Item(id) is { RequiresAdmin: false }) Selection.Add(id);
+        else Selection.Remove(id);
         Notify(nameof(Selection));
     }
 
-    public IEnumerable<LeftoverItem> SelectedItems => Scan?.Items.Where(i => Selection.Contains(i.Id)) ?? [];
+    public IEnumerable<LeftoverItem> SelectedItems => Scan?.Items.Where(i => !i.RequiresAdmin && Selection.Contains(i.Id)) ?? [];
     public long SelectedBytes => SelectedItems.Where(i => !i.IsRegistry).Sum(i => i.Size);
 
     // ---- ③ 정리 · ④ 완료 ----
 
     public LeftoverCleanReport? UserReport { get; private set; }
-    public AdminCleanResult? AdminResult { get; private set; }
-    /// <summary>관리자 항목 중 UAC 거절 · 실패로 건너뛴 것</summary>
-    public IReadOnlyList<LeftoverItem> AdminSkipped { get; private set; } = [];
-
     public async Task ConfirmCleanAsync()
     {
         if (OpenDialog != Dialog.ConfirmClean || Scan is null || Stage != UninstallStage.Leftovers) return;
+        var ids = SelectedItems.Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
+        if (ids.Count == 0) { CloseDialog(); return; }
         OpenDialog = Dialog.None;
         Stage = UninstallStage.Cleaning;
         Notify();
-        var ids = Selection.ToHashSet(StringComparer.Ordinal);
-        var user = ids.Where(id => Scan.Item(id) is { RequiresAdmin: false }).ToHashSet(StringComparer.Ordinal);
-        var admin = ids.Where(id => Scan.Item(id) is { RequiresAdmin: true }).ToHashSet(StringComparer.Ordinal);
-        UserReport = user.Count > 0 ? await _engine.CleanUserAsync(Scan, user) : new LeftoverCleanReport { Outcomes = [] };
-        await CleanAdminAsync(admin);
+        UserReport = await _engine.CleanUserAsync(Scan, ids);
         Stage = UninstallStage.Done;
         Notify();
     }
 
-    private async Task CleanAdminAsync(HashSet<string> admin)
-    {
-        if (Scan is null) return;
-        if (admin.Count == 0) { AdminResult = null; AdminSkipped = []; return; }
-        AdminResult = await _engine.CleanAdminAsync(Scan, admin);
-        AdminSkipped = AdminResult.Status == AdminCleanStatus.Done ? [] : Scan.Items.Where(i => admin.Contains(i.Id)).ToList();
-    }
+    public IEnumerable<LeftoverOutcome> Outcomes => UserReport?.Outcomes ?? [];
 
-    /// <summary>완료 화면의 "관리자 항목만 다시 정리…"</summary>
-    public async Task RetryAdminAsync()
-    {
-        var ids = AdminSkipped.Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
-        Stage = UninstallStage.Cleaning;
-        Notify();
-        await CleanAdminAsync(ids);
-        Stage = UninstallStage.Done;
-        Notify();
-    }
-
-    /// <summary>모든 결과(사용자 + 관리자)</summary>
-    public IEnumerable<LeftoverOutcome> Outcomes =>
-        (UserReport?.Outcomes ?? []).Concat(AdminResult?.Report?.Outcomes ?? []);
-
-    public IEnumerable<string> BackupPaths =>
-        new[] { UserReport?.BackupPath, AdminResult?.Report?.BackupPath }.Where(p => p is not null).Select(p => p!);
-
-    /// <summary>고르지 않아 그대로 둔 항목</summary>
     public IEnumerable<LeftoverItem> Untouched => Scan?.Items.Where(i => !Selection.Contains(i.Id)) ?? [];
 
     public void OpenRecycleBin() => Try(_engine.OpenRecycleBin);
@@ -252,8 +221,6 @@ public sealed class UninstallViewModel : INotifyPropertyChanged
         OpenDialog = Dialog.None;
         Scan = null;
         UserReport = null;
-        AdminResult = null;
-        AdminSkipped = [];
         Selection.Clear();
         Target = null;
         await RefreshAsync();

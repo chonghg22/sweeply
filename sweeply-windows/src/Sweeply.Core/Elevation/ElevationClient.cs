@@ -2,6 +2,8 @@ using System.IO.Pipes;
 
 namespace Sweeply.Core.Elevation;
 
+internal sealed class LaunchDeclinedException() : Exception("사용자가 권한 요청을 거절함");
+
 public enum AdminCleanStatus
 {
     /// <summary>도우미가 처리했다(항목별 결과는 보고서에)</summary>
@@ -15,10 +17,10 @@ public enum AdminCleanStatus
 public sealed record AdminCleanResult(AdminCleanStatus Status, LeftoverCleanReport? Report, string? Message);
 
 /// <summary>
-/// 앱 쪽: 관리자 항목을 UAC 도우미에 맡긴다. 앱 본체는 끝까지 관리자 없이 돈다.
+/// 다음 버전 도우미의 프로토콜 시험용 클라이언트. 런처는 시험에서 주입한다.
 /// <list type="number">
 /// <item>파이프를 먼저 만든다(<see cref="ElevationPipe"/>: 난수 이름, 첫 인스턴스, 관리자 · SYSTEM만).</item>
-/// <item>같은 폴더의 <c>sweeply-elevate.exe</c>를 UAC로 띄운다(인자: 파이프 이름 · 이 프로세스 PID뿐). 거절하면 <see cref="AdminCleanStatus.Declined"/>.</item>
+/// <item>시험용 실행 함수에 파이프 이름과 프로세스 PID를 전달한다.</item>
 /// <item>연결한 상대가 방금 띄운 그 PID인지 확인한다. 아니면 끊는다.</item>
 /// <item>도우미 인사(세션 값)를 받고, 그 세션 값 + 앱 정보 + 고른 관리자 항목 ID만 보낸다.</item>
 /// </list>
@@ -28,17 +30,11 @@ public sealed class ElevationClient
     private readonly Func<string, LaunchedProcess> _launch;
     private readonly string _sddl;
 
-    /// <summary>실제: 앱과 같은 폴더의 <c>sweeply-elevate.exe</c>를 UAC로 띄운다.</summary>
-    public ElevationClient() : this(args => LaunchedProcess.StartElevated(HelperPath(), args), ElevationPipe.AdminOnlySddl) { }
-
-    /// <summary>시험 · 미리보기: 띄우는 방법과 파이프 DACL을 바꿔 끼운다.</summary>
     internal ElevationClient(Func<string, LaunchedProcess> launch, string sddl)
     {
         _launch = launch;
         _sddl = sddl;
     }
-
-    public static string HelperPath() => Path.Combine(AppContext.BaseDirectory, "sweeply-elevate.exe");
 
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(60);
     public TimeSpan ReplyTimeout { get; init; } = TimeSpan.FromMinutes(30);

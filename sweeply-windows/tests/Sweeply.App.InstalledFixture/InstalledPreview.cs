@@ -46,7 +46,7 @@ internal static class InstalledPreview
                 SettingsStore = new JsonSettingsStore(Path.Combine(root, "testing-settings.json")),
                 Updates = new GitHubReleases(),
                 Connector = new McpConnector(connectPaths, serverExe),
-                Uninstall = UninstallEngine.CreateUserPreview(fake.Env),
+                Uninstall = UninstallEngine.CreateForUser(fake.Env),
             }, startPage);
             app.MainWindow = window;
             window.Show();

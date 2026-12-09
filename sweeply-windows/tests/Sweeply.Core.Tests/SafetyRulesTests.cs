@@ -64,10 +64,12 @@ public class SafetyRulesTests
         Assert.True(offenders.Count == 0, "ProcessLauncher 밖에서 프로세스 실행:\n" + string.Join('\n', offenders));
         var removal = Offenders(PackageRemovalApis, @"^src/Sweeply\.Core/Uninstalling/AppRemover\.Msix\.cs$");
         Assert.True(removal.Count == 0, "AppRemover.Msix 밖에서 스토어 앱 제거:\n" + string.Join('\n', removal));
-        // 런처는 셸 동사 runas 하나만, 실행 파일은 검사한 .exe 절대 경로만
+        // 사용자 범위 런처에는 관리자 승격과 셸 호출이 없다.
         var launcher = Sources("src").Single(s => s.Rel.EndsWith("ProcessLauncher.cs")).Text;
         Assert.DoesNotContain("\"open\"", launcher);
-        Assert.Contains("lpVerb = \"runas\"", launcher);
+        Assert.DoesNotContain("runas", launcher, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("ShellExecuteExW", launcher);
+        Assert.Null(typeof(PathGuard).Assembly.GetType("Sweeply.Core.Elevation.ElevationClient"));
         Assert.Contains("CheckExecutable(exe);", launcher);
         Assert.DoesNotContain("cmd.exe", launcher);
     }

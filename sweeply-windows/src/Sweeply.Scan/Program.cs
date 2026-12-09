@@ -101,7 +101,8 @@ public static class Program
                     foreach (var m in matches.Take(20)) stderr.WriteLine($"  {m.Id}  {m.Name}");
                     return 2;
                 }
-                var result = new LeftoverScanner(LeftoverEnvironment.Current).Scan(AppIdentity.From(matches[0]));
+                var result = new LeftoverScanner(LeftoverEnvironment.Current).Scan(AppIdentity.From(matches[0]),
+                    new LeftoverScanner.Options { IncludeAdmin = false });
                 if (opts.Json) stdout.WriteLine(JsonSerializer.Serialize(result, ScanJson.Relaxed.LeftoverScanResult));
                 else WriteLeftovers(result, stdout);
                 return 0;

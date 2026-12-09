@@ -97,7 +97,7 @@ internal sealed class AppListView : UserControl
                     Step("", "관리자 권한이 필요 없어요."),
                     Step("", "제거한 뒤 남은 흔적(LocalLow · 바로가기 등)도 찾아 보여 드려요.")), new Thickness(18, 12, 18, 12)));
                 break;
-            case UninstallKind.executable or UninstallKind.msiexec:
+            case UninstallKind.executable:
                 p.Children.Add(Card(V(
                     T("공식 제거 프로그램으로 지워요", "BodyStrong"),
                     T($"먼저 {Short(a)}이(가) 설치할 때 함께 넣어 둔 제거 프로그램을 열어요. 앱 본체는 그 프로그램이 지우고, Sweeply는 그 뒤에 남은 흔적만 정리해요.", "Body")
@@ -105,7 +105,7 @@ internal sealed class AppListView : UserControl
                     T("실행할 명령", "Secondary"),
                     Code(plan.DisplayCommand)), new Thickness(18, 16, 18, 16)));
                 p.Children.Add(Card(V(
-                    Step("", "관리자 권한이 필요하면 Windows가 직접 물어봐요(사용자 계정 컨트롤)."),
+                    Step("", "관리자 권한이 필요한 제거는 Windows 설정에서 진행해요."),
                     Step("", "제거 프로그램이 끝나면 남은 흔적(설정 · 캐시 · 바로가기 · 레지스트리)을 찾아 보여 드려요."),
                     Step("", "남은 파일은 휴지통으로, 레지스트리는 .reg로 백업한 뒤 지워요 — 모두 되돌릴 수 있어요.")), new Thickness(18, 12, 18, 12)));
                 break;

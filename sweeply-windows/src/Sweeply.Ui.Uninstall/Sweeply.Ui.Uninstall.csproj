@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
-    앱 제거 화면(WPF UserControl + 뷰모델). 앱 셸의 비관리자 미리보기는 CreateUserPreview로 연결한다.
+    앱 제거 화면(WPF UserControl + 뷰모델). 앱 셸의 1차 미리보기에서는 사용자 범위만 처리한다.
     색은 모두 Fluent 테마 리소스(DynamicResource)라 앱의 ThemeMode(라이트 · 다크)를 그대로 따른다.
   -->
   <PropertyGroup>

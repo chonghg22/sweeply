@@ -66,6 +66,14 @@ internal static unsafe partial class Win32
     public const int FileStandardInfo = 1;
     public const int FileAttributeTagInfo = 9;
     public const int FileIdInfo = 18;
+    private const int FileCaseSensitiveInformation = 71;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IO_STATUS_BLOCK
+    {
+        public nint Status;
+        public nuint Information;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     public struct FILE_ID_INFO
@@ -196,6 +204,16 @@ internal static unsafe partial class Win32
 
     [LibraryImport("kernel32.dll")]
     public static partial nint LocalFree(nint hMem);
+
+    [LibraryImport("ntdll.dll")]
+    private static partial int NtQueryInformationFile(SafeFileHandle handle, out IO_STATUS_BLOCK status,
+        out uint flags, uint length, int informationClass);
+
+    public static uint? DirectoryCaseFlags(SafeFileHandle handle)
+    {
+        int status = NtQueryInformationFile(handle, out _, out uint flags, sizeof(uint), FileCaseSensitiveInformation);
+        return status == 0 ? flags : null;
+    }
 
     // ---- 도우미 ----
 

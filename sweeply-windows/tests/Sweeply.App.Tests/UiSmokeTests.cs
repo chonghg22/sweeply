@@ -60,7 +60,7 @@ public class UiSmokeTests
                         Links = new NoLinks(),
                         SettingsStore = new MemorySettings(),
                         Updates = new FakeUpdates(null),
-                        Uninstall = UninstallEngine.CreateUserPreview(env),
+                        Uninstall = UninstallEngine.CreateForUser(env),
                         Connector = new McpConnector(paths, Path.Combine(profile.Locations.Profile, "sweeply-mcp.exe")),
                     })
                     { ShowActivated = false, Left = -4000, WindowStartupLocation = WindowStartupLocation.Manual };
