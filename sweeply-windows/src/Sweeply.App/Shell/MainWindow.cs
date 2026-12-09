@@ -26,7 +26,7 @@ public sealed class MainWindow : Window
     private readonly Dictionary<string, RadioButton> _navItems = [];
     private readonly DiskCard _disk = new();
     private Action<bool>? _closeDialog;
-    private DateTime _dialogOpenedAt;
+    internal DateTime DialogOpenedAt { get; private set; }
 
     /// <summary>확인 창이 뜬 뒤 이 시간 안의 Enter는 무시한다(창을 연 Enter가 그대로 '정리하기'를 누르지 않게)</summary>
     internal static readonly TimeSpan EnterGrace = TimeSpan.FromMilliseconds(400);
@@ -156,7 +156,7 @@ public sealed class MainWindow : Window
             tcs.TrySetResult(result);
         }
         _closeDialog = Close;
-        _dialogOpenedAt = DateTime.UtcNow;
+        DialogOpenedAt = DateTime.UtcNow;
         var dialog = build(Close);
         _dialogHost.Content = dialog;
         _main.IsEnabled = false;
@@ -199,7 +199,7 @@ public sealed class MainWindow : Window
     /// 기본 단추('정리하기')는 그대로 두되, 본문의 '정리하기…'를 누른 Enter를 길게 누르고 있어도 바로 승인되지 않게 한다.
     /// </summary>
     internal bool ShouldSwallowKey(Key key, bool isRepeat, DateTime utcNow) =>
-        _closeDialog is not null && key is (Key.Enter or Key.Space) && (isRepeat || utcNow - _dialogOpenedAt < EnterGrace);
+        _closeDialog is not null && key is (Key.Enter or Key.Space) && (isRepeat || utcNow - DialogOpenedAt < EnterGrace);
 
     private sealed class DialogConfirmService(MainWindow window) : IConfirmService
     {

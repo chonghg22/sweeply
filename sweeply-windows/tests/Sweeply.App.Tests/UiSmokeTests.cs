@@ -74,7 +74,7 @@ public class UiSmokeTests
                     await Task.Delay(200);
                     Assert.Empty(engine.Cleaned); // 확인 창이 떠 있는 동안 정리하지 않는다
                     // Enter를 누르고 있어도(자동 반복) · 창이 뜬 직후의 Enter로는 '정리하기'가 눌리지 않는다
-                    var now = DateTime.UtcNow;
+                    var now = w.DialogOpenedAt.AddMilliseconds(1);
                     Assert.True(w.ShouldSwallowKey(System.Windows.Input.Key.Enter, isRepeat: true, now.AddSeconds(5)));
                     Assert.True(w.ShouldSwallowKey(System.Windows.Input.Key.Space, isRepeat: true, now.AddSeconds(5)));
                     Assert.True(w.ShouldSwallowKey(System.Windows.Input.Key.Enter, isRepeat: false, now));
