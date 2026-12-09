@@ -53,7 +53,7 @@ public class SafetyRulesTests
     [Fact]
     public void DeletingApisAppearOnlyInCleanerFiles()
     {
-        var offenders = Offenders(DeletingApis, @"^src/Sweeply\.Core/Cleaning/Cleaner[^/]*\.cs$");
+        var offenders = Offenders(DeletingApis, @"^src/Sweeply\.Core/Cleaning/Cleaner[^/]*\.cs$|^src/Sweeply\.Connect/AtomicConfigWrite\.cs$");
         Assert.True(offenders.Count == 0, "Cleaner 밖에서 지우기 · 옮기기 · 레지스트리 쓰기 API:\n" + string.Join('\n', offenders));
     }
 
@@ -96,6 +96,19 @@ public class SafetyRulesTests
                      .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}") && !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")))
             if (!string.Equals(other, Path.Combine(WindowsDir(), ".editorconfig"), StringComparison.OrdinalIgnoreCase))
                 Assert.DoesNotContain("RS0030", File.ReadAllText(other));
+    }
+
+    [Fact]
+    public void AtomicConfigWriteOnlyReplacesAndCleansItsOwnTempFile()
+    {
+        var (_, text) = Sources("src").Single(s => s.Rel.Replace('\\', '/') == "src/Sweeply.Connect/AtomicConfigWrite.cs");
+        var code = string.Join('\n', text.Split('\n').Where(l => !l.TrimStart().StartsWith("//")));
+        Assert.Equal(["DeleteFile", "MoveFileEx", "ReplaceFile"], DeletingApis.Matches(code).Select(m => m.Value).Distinct().Order().ToList());
+        // DeleteFile은 이 호출이 만든 임시 파일(*.sweeply-tmp-*)에만
+        var deletes = code.Split('\n').Where(l => l.Contains("DeleteFile(") && !l.Contains("static partial")).ToList();
+        var only = Assert.Single(deletes);
+        Assert.Contains("temp.Contains(TempMarker", only);
+        Assert.Contains("DeleteFile(temp)", only);
     }
 
     [Fact]

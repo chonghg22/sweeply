@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- sweeply-mcp(도구 · 계약 · 확인 창 · 지우기 흐름)와 AI 연결(설정 파일 · 페이지) 시험. 쓰기 · 지우기는 %TEMP%\sweeply-tests-* 안에서만. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>Sweeply.Mcp.Tests</RootNamespace>
+    <!-- 실제 확인 창 시험이 공용 컨트롤 v6(TaskDialogIndirect)를 쓰도록 sweeply-mcp와 같은 매니페스트 -->
+    <ApplicationManifest>../../src/Sweeply.Mcp/app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit.v3" Version="3.1.0" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Sweeply.Core\Sweeply.Core.csproj" />
+    <ProjectReference Include="..\..\src\Sweeply.Mcp\Sweeply.Mcp.csproj" />
+    <ProjectReference Include="..\..\src\Sweeply.Connect\Sweeply.Connect.csproj" />
+    <ProjectReference Include="..\..\src\Sweeply.Connect.Wpf\Sweeply.Connect.Wpf.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 가짜 프로필 · 임시 폴더 · 가짜 휴지통은 엔진 시험과 같은 것을 쓴다 -->
+    <Compile Include="..\Sweeply.Core.Tests\TestSupport.cs" Link="TestSupport.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <!-- UseWPF는 System.IO를 암시적 using에서 뺀다 -->
+    <Using Include="System.IO" />
+  </ItemGroup>
+</Project>

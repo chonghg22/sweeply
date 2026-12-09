@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    sweeply-mcp.exe — stdio MCP 서버(NativeAOT 콘솔). 도구 8개는 shared/contract와 같다(시험 McpContractTests가 비교).
+    지우는 도구는 Sweeply.Core의 Cleaner만 부르고, 그 전에 반드시 확인 창(TaskDialogIndirect)을 거친다.
+    게시: dotnet publish src/Sweeply.Mcp -c Release -r win-x64 (PublishAot)
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Sweeply.Mcp</RootNamespace>
+    <AssemblyName>sweeply-mcp</AssemblyName>
+    <Description>Sweeply MCP 도우미(stdio). AI 앱이 스캔하고, 사람이 확인 창에서 누른 것만 정리한다.</Description>
+    <PublishAot>true</PublishAot>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- TaskDialogIndirect는 공용 컨트롤 v6에만 있다: 매니페스트로 v6를 쓴다(없으면 확인 창을 띄우지 못하고 거부한다) -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Sweeply.Core\Sweeply.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Sweeply.Mcp.Tests" />
+    <InternalsVisibleTo Include="Sweeply.UiShots" />
+  </ItemGroup>
+</Project>

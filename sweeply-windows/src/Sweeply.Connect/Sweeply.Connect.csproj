@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    AI 연결(화면 5-ai-connect의 엔진): Claude Desktop(일반 설치 · 스토어판) · Cursor 설정 파일에 sweeply-mcp를 등록 · 해제하고,
+    Claude Code는 `claude mcp add` 명령을 만들어 준다(이 라이브러리는 프로세스를 실행하지 않는다 — BannedSymbols).
+    쓰기 전에 원본을 백업하고, 다른 서버 항목과 나머지 설정은 그대로 둔다. JSON이 깨졌으면 손대지 않는다.
+  -->
+  <PropertyGroup>
+    <RootNamespace>Sweeply.Connect</RootNamespace>
+    <AssemblyName>Sweeply.Connect</AssemblyName>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Sweeply.Mcp.Tests" />
+  </ItemGroup>
+</Project>

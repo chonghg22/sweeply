@@ -38,7 +38,7 @@ try
     {
         using var item = cleaner.TrashGuard().Open(target, GuardAccess.ReadAttributes, out var rej);
         if (item is null) return Fail("검사 실패: " + rej.Describe());
-        var dry = new ShellTrasher { DryRun = true }.MoveToRecycleBin(item);
+        var dry = new ShellTrasher { DryRun = true, IsInteractiveSession = () => true }.MoveToRecycleBin(item);
         if (dry.Reason != "시험: 셸 작업을 부르지 않음") return Fail("IFileOperation(DryRun) 실패: " + dry.Reason);
         Console.WriteLine("IFileOperation 생성 · 셸 항목 · 진행 싱크 · 이동 직전 확인: 성공(DryRun)");
     }

@@ -1,12 +1,18 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/Sweeply.App/Sweeply.App.csproj" />
     <Project Path="src/Sweeply.Core/Sweeply.Core.csproj" />
     <Project Path="src/Sweeply.Scan/Sweeply.Scan.csproj" />
+    <Project Path="src/Sweeply.Mcp/Sweeply.Mcp.csproj" />
+    <Project Path="src/Sweeply.Connect/Sweeply.Connect.csproj" />
+    <Project Path="src/Sweeply.Connect.Wpf/Sweeply.Connect.Wpf.csproj" />
     <Project Path="src/Sweeply.Elevate/Sweeply.Elevate.csproj" />
     <Project Path="src/Sweeply.Ui.Uninstall/Sweeply.Ui.Uninstall.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Sweeply.App.Tests/Sweeply.App.Tests.csproj" />
     <Project Path="tests/Sweeply.Core.Tests/Sweeply.Core.Tests.csproj" />
+    <Project Path="tests/Sweeply.Mcp.Tests/Sweeply.Mcp.Tests.csproj" />
     <Project Path="tests/Sweeply.FakeUninstaller/Sweeply.FakeUninstaller.csproj" />
     <Project Path="tests/Sweeply.Ui.Preview/Sweeply.Ui.Preview.csproj" />
   </Folder>

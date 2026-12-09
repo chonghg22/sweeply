@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    화면 캡처 도구(솔루션 밖, 게시하지 않음). 앱 창을 띄워 PrintWindow로 이 창만 PNG로 찍는다.
+      mode real : 이 PC를 실제로 스캔한다(읽기만). 정리 · 휴지통 이동은 막힌 엔진(NoCleanEngine)을 쓴다.
+      mode demo : 파일 시스템을 건드리지 않는 가짜 엔진으로 스캔 중 · 정리 중 · 완료 · 빈 상태를 찍는다.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>Sweeply.Screens</RootNamespace>
+    <AssemblyName>Sweeply.Screens</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
+    <!-- src 밖이지만 앱 internal을 쓰므로 지우기 · 옮기기 금지 분석기를 똑같이 건다 -->
+    <SweeplyBannedApis>true</SweeplyBannedApis>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Sweeply.App\Sweeply.App.csproj" />
+  </ItemGroup>
+</Project>

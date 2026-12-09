@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    화면 찍기(솔루션 밖, 개발용): AI 연결 페이지와 AI 요청 확인 창을 띄워 PrintWindow로 이 창만 PNG로 찍는다.
+    AI 연결 페이지는 %TEMP%\sweeply-tests-shot-* 의 가짜 사용자 폴더를 읽고 쓴다(실제 설정 파일은 건드리지 않는다).
+    확인 창은 찍은 뒤 '취소'를 눌러 닫는다(아무것도 지우지 않는다 — 정리기와 연결돼 있지 않다).
+    실행: Sweeply.UiShots.exe 인자 screen(ai 또는 confirm), theme(light 또는 dark), out(파일.png)
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <ApplicationManifest>..\..\src\Sweeply.Mcp\app.manifest</ApplicationManifest>
+    <!-- WPF Fluent ThemeMode는 아직 실험 API -->
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Sweeply.Connect.Wpf\Sweeply.Connect.Wpf.csproj" />
+    <ProjectReference Include="..\..\src\Sweeply.Mcp\Sweeply.Mcp.csproj" />
+  </ItemGroup>
+</Project>

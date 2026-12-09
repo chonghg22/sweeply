@@ -9,6 +9,7 @@
 | `safety-grades.json` | 안전 등급 `safe`(안전) · `caution`(주의) · `info_only`(안내). 기본 선택 · 지울 수 있음 · `allow_caution` 필요 여부 |
 | `junk-categories.json` | 정크 분류 id · 이름 · 설명(한국어)과 그 분류를 쓰는 플랫폼(`platforms`) |
 | `platforms/macos.json` | 맥에만 맞는 글: 서버 `instructions`, 도구 설명(`description`) |
+| `platforms/windows.json` | Windows에만 맞는 글(`sweeply-mcp.exe`): 서버 `instructions`, 도구 설명 |
 
 ## 공통과 플랫폼별의 경계
 
@@ -22,6 +23,8 @@
 
 1. Swift 쪽(`sweeply-cli/Sources/SweeplyMCP/ToolDefinitions.swift`, `sweeply-core/Sources/SweeplyCore/JunkModels.swift` 등)과 이 JSON을 **같이** 고친다.
 2. `swift test` — `ContractTests`(`sweeply-cli/Tests/SweeplyMCPTests/ContractTests.swift`)가 둘이 같은지 본다. 다르면 실패 메시지에 Swift 쪽 값이 나온다.
-3. Windows 쪽 시험도 같은 파일과 비교한다(Windows 코드가 생기면).
+3. Windows: `sweeply-windows/src/Sweeply.Mcp/ToolDefinitions.cs`(도구 · 글), `Models.cs`(분류 이름 · 설명)를 같이 고치고
+   `dotnet test` — `McpContractTests`(`sweeply-windows/tests/Sweeply.Mcp.Tests`)가 비교한다. `platforms/windows.json`은
+   C#에서 다시 쓸 수 있다: `SWEEPLY_WRITE_CONTRACT=1 dotnet test --filter WriteWindowsContract`.
 
-Swift 실행 파일은 이 파일을 읽지 않는다. 시험만 소스 폴더에서 읽는다(맥 앱 · MCP 서버의 출력은 바뀌지 않는다).
+Swift · C# 실행 파일은 이 파일을 읽지 않는다. 시험만 소스 폴더에서 읽는다(맥 앱 · MCP 서버의 출력은 바뀌지 않는다).

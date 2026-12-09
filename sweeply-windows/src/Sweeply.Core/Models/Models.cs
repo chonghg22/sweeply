@@ -59,7 +59,7 @@ public static class JunkText
         JunkCategory.shaderCache => "그래픽 셰이더 캐시입니다. 다음 게임 실행이 잠깐 느려질 수 있습니다.",
         JunkCategory.crashDumps => "앱이 멈출 때 남긴 덤프 · 오류 보고입니다.",
         JunkCategory.developerCaches => "패키지 관리자와 빌드 도구의 캐시입니다. 일부는 다시 내려받아야 합니다.",
-        JunkCategory.recycleBin => "휴지통에 버린 파일입니다. 비우면 되돌릴 수 없습니다(1단계는 용량만).",
+        JunkCategory.recycleBin => "휴지통에 버린 파일입니다. 비우면 되돌릴 수 없습니다. 셸의 휴지통 비우기로만 비웁니다.",
         JunkCategory.systemItems => "관리자 권한이 필요해 용량만 보여 줍니다. 설정 › 저장소에서 정리하세요.",
         JunkCategory.virtualDisks => "용량만 보여 줍니다. 정리는 Docker · WSL에서 하세요.",
         _ => "",
@@ -91,7 +91,8 @@ public sealed record JunkItem
     /// <summary>이 항목을 지울 때 쓰는 허용 루트(targets의 부모)</summary>
     public string? Root { get; init; }
 
-    [JsonIgnore] public bool IsRemovable => Safety != Safety.infoOnly && Targets.Count > 0;
+    /// <summary>지울 수 있는 항목. 휴지통은 목표 경로 없이 셸의 휴지통 비우기로만 비운다.</summary>
+    [JsonIgnore] public bool IsRemovable => Safety != Safety.infoOnly && (Targets.Count > 0 || Category == JunkCategory.recycleBin);
     [JsonIgnore] public bool IsSelectedByDefault => Safety == Safety.safe && IsRemovable;
 }
 
