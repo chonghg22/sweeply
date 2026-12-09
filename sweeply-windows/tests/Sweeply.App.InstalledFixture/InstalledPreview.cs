@@ -64,6 +64,9 @@ internal static class InstalledPreview
             await removal.StartUninstallAsync();
             Require(removal.Stage == UninstallStage.Leftovers && !File.Exists(fake.MainExe), "Fake uninstall did not finish.");
             Require(removal.Scan!.Items.All(i => !i.RequiresAdmin), "Administrator items appeared in the preview.");
+            Require(Find<TextBlock>(window).Any(t => t.IsVisible && t.Text == "관리자 권한이 필요한 흔적 · 다음 버전 지원"),
+                "Deferred administrator cleanup notice missing.");
+            await Capture(window, root, "05-admin-next-version");
             removal.AskClean();
             await Capture(window, root, "02-uninstall-confirm");
             removal.CloseDialog();

@@ -34,7 +34,7 @@ try {
     $proc=Start-Process -FilePath $link.TargetPath -ArgumentList ($link.Arguments + ' --theme light') -PassThru
 } finally { $env:DOTNET_BUNDLE_EXTRACT_BASE_DIR=$extract }
 if(!$proc.WaitForExit(45000)){ Stop-Process -Id $proc.Id; throw 'Installed app fixture timed out' }
-Get-ChildItem -LiteralPath $i.InstallationRoot -File | Where-Object {$_.Name -match '^(0[1-4]-|ui-result\.txt$|registry-fixture\.reg$)'} | ForEach-Object {
+Get-ChildItem -LiteralPath $i.InstallationRoot -File | Where-Object {$_.Name -match '^(0[1-5]-|ui-result\.txt$|registry-fixture\.reg$)'} | ForEach-Object {
     Copy-Item -LiteralPath $_.FullName -Destination $d
 }
 $log=Join-Path $i.InstallationRoot 'ui-result.txt'

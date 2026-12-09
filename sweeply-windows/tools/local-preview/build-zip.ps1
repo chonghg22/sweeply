@@ -21,7 +21,8 @@ if (Test-Path -LiteralPath $app) { throw 'Use a fresh package output directory.'
 $windows = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 Push-Location -LiteralPath $windows
 try {
-    $appFlags = if ($Fixture) { @('-p:SweeplyPreviewFixture=true') } else { @() }
+    $appFlags = @()
+    if ($Fixture) { $appFlags += '-p:SweeplyPreviewFixture=true' }
     dotnet publish src/Sweeply.App -p:PublishProfile=win-x64 -o $app @appFlags
     if ($LASTEXITCODE -ne 0) { throw "Sweeply.exe publish failed ($LASTEXITCODE)." }
 
