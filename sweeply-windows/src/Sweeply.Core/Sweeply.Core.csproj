@@ -9,5 +9,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Sweeply.Core.Tests" />
     <InternalsVisibleTo Include="Sweeply.AotSmoke" />
+    <!-- 앱 종단 시험이 가짜 휴지통(FakeTrasher)을 끼운다. 앱 자신은 internal 입구를 쓰지 않는다. -->
+    <InternalsVisibleTo Include="Sweeply.App.Tests" />
   </ItemGroup>
 </Project>

@@ -47,6 +47,33 @@ jobs:
       - name: Test
         run: dotnet test Sweeply.slnx -c Release --no-build --logger "trx;LogFileName=results.trx" --logger "console;verbosity=normal"
 
+      - name: 앱 게시(자체 포함 단일 exe) · 실행 연기 시험
+        run: |
+          dotnet publish src/Sweeply.App -p:PublishProfile=win-x64 -o out/app
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $files = Get-ChildItem out/app -File
+          if ($files.Count -ne 1 -or $files[0].Name -ne 'Sweeply.exe') { $files | Format-Table Name, Length; Write-Error "단일 exe가 아님"; exit 1 }
+          Write-Host ("Sweeply.exe {0:N1} MB" -f ($files[0].Length / 1MB))
+          # 띄워서(러너 프로필을 읽기만 하는 스캔이 돈다) 살아 있고 응답하는지 본 뒤 닫는다. 정리는 누르지 않는다.
+          $p = Start-Process out/app/Sweeply.exe -PassThru
+          Start-Sleep -Seconds 20
+          $p.Refresh()
+          if ($p.HasExited) { Write-Error "앱이 바로 끝남(코드 $($p.ExitCode))"; exit 1 }
+          Write-Host "창 제목: $($p.MainWindowTitle) · 응답: $($p.Responding)"
+          $null = $p.CloseMainWindow()
+          if (-not $p.WaitForExit(15000)) { $p.Kill(); Write-Error "창을 닫아도 끝나지 않음"; exit 1 }
+          dotnet publish src/Sweeply.App -p:PublishProfile=win-arm64 -o out/app-arm64
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          dotnet build tools/Sweeply.Screens -c Release
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: 앱 올리기
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sweeply-windows-x64
+          path: sweeply-windows/out/app/Sweeply.exe
+          if-no-files-found: error
+
       - name: 금지 API 카나리아(빌드가 RS0030으로 실패해야 통과)
         run: |
           $out = dotnet build tests/BannedApiCanary -c Release 2>&1 | Out-String

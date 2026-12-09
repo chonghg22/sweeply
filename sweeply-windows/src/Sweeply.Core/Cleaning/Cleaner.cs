@@ -6,7 +6,8 @@ namespace Sweeply.Core;
 /// 이 앱에서 파일을 지우거나 휴지통으로 옮기는 유일한 곳(규칙 1). 다른 파일에서 지우기 · 옮기기 API를 부르면
 /// BannedApiAnalyzers가 빌드를 깨뜨린다(<c>BannedSymbols.txt</c>).
 /// <list type="bullet">
-/// <item>바로 삭제(<see cref="Clean"/>)는 정크에만. 정크 스캔 결과의 항목 ID만 받고, 그 항목들의 루트 안만 지운다.</item>
+/// <item>바로 삭제(<see cref="Clean"/>)는 정크에만. 정크 스캔 결과의 항목 ID만 받고, 그 항목들의 루트 안만 지운다.
+/// 휴지통 항목은 파일을 직접 지우지 않고 셸의 휴지통 비우기만 부른다(<c>Cleaner.RecycleBin.cs</c>).</item>
 /// <item>휴지통 이동(<see cref="MoveToRecycleBin"/>)은 사용자 파일(큰 파일)에. 프로필 안(AppData · OneDrive 제외)만 옮긴다.</item>
 /// <item>경로마다 <see cref="PathGuard"/>로 열어 확인하고, <b>확인한 그 핸들로</b> 지운다. 실패한 항목은 건너뛰고 결과에 적는다.</item>
 /// <item>정션 · 심볼릭 링크는 따라가지 않는다: 정크 모드는 링크 자체만 지우고, 휴지통 모드는 건너뛴다.</item>
@@ -19,14 +20,16 @@ public sealed partial class Cleaner
 
     private readonly UserLocations _locations;
     private readonly ITrasher _trasher;
+    private readonly IRecycleBinEmptier _emptier;
 
     public Cleaner(UserLocations locations) : this(locations, null) { }
 
-    /// <summary>휴지통 이동 방법을 바꿔 끼우는 입구는 시험에만 연다(호출자가 영구 삭제 동작을 넣지 못하게).</summary>
-    internal Cleaner(UserLocations locations, ITrasher? trasher)
+    /// <summary>휴지통 이동 · 비우기 방법을 바꿔 끼우는 입구는 시험에만 연다(호출자가 영구 삭제 동작을 넣지 못하게).</summary>
+    internal Cleaner(UserLocations locations, ITrasher? trasher, IRecycleBinEmptier? emptier = null)
     {
         _locations = locations;
         _trasher = trasher ?? new ShellTrasher();
+        _emptier = emptier ?? new ShellRecycleBinEmptier();
     }
 
     /// <summary>정크 정리 때 쓰는 검사기: 고른 항목들의 루트만 허용.</summary>
@@ -56,12 +59,19 @@ public sealed partial class Cleaner
         var scanner = new JunkScanner(_locations);
         var rules = scanner.DeleteRootRules();
         var cutoff = DateTimeOffset.Now - scanner.TempMinimumAge;
+        var recycleBins = new List<JunkItem>();
         foreach (var id in itemIds.Order(StringComparer.Ordinal))
         {
             var item = result.Item(id);
             if (item is null)
             {
                 report.SkippedItems.Add(new(id, "스캔 결과에 없는 항목"));
+                continue;
+            }
+            if (item.Category == JunkCategory.recycleBin)
+            {
+                // 되돌릴 수 없으므로 맨 끝에 하나씩, 그때마다 '멈추기'를 본다
+                recycleBins.Add(item);
                 continue;
             }
             if (!item.IsRemovable || item.Root is null)
@@ -88,6 +98,7 @@ public sealed partial class Cleaner
         }
         if (targets.Count > 0)
             report.Merge(Remove(targets, Mode.Delete, DeleteGuard(roots), isCancelled));
+        foreach (var bin in recycleBins) EmptyRecycleBin(bin, report, isCancelled);
         return report;
     }
 

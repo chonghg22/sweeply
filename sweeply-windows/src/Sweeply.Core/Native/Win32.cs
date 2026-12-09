@@ -156,6 +156,23 @@ internal static unsafe partial class Win32
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool GetDiskFreeSpaceEx(string lpDirectoryName, out ulong freeBytesAvailable, out ulong totalBytes, out ulong totalFreeBytes);
 
+    [LibraryImport("kernel32.dll", EntryPoint = "QueryDosDeviceW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    private static partial uint QueryDosDevice(string lpDeviceName, char* lpTargetPath, uint ucchMax);
+
+    /// <summary><c>subst</c>로 만든 드라이브(다른 폴더를 드라이브처럼 보이게 한 것)이면 true. 읽기만 한다.</summary>
+    public static bool IsSubstDrive(string driveRoot)
+    {
+        string name = driveRoot.TrimEnd('\\');
+        if (name.Length != 2 || name[1] != ':') return false;
+        char* buffer = stackalloc char[1024];
+        uint n = QueryDosDevice(name, buffer, 1024);
+        return n > 0 && new string(buffer).StartsWith(@"\??\", StringComparison.Ordinal);
+    }
+
+    /// <summary>휴지통을 보고 비울 수 있는 드라이브 루트(예: <c>C:\</c>): 고정 드라이브이고 <c>subst</c>가 아닌 것.</summary>
+    public static IEnumerable<string> RecycleBinDriveRoots() =>
+        DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && !IsSubstDrive(d.Name)).Select(d => d.Name);
+
     [StructLayout(LayoutKind.Sequential)]
     public struct SHQUERYRBINFO
     {

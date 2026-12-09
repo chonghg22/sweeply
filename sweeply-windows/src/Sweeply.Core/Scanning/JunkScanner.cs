@@ -316,24 +316,30 @@ public sealed class JunkScanner
 
     private void ScanRecycleBins(List<JunkItem> items)
     {
-        foreach (var drive in DriveInfo.GetDrives())
+        foreach (var root in Win32.RecycleBinDriveRoots())
         {
-            if (drive.DriveType != DriveType.Fixed) continue;
             var info = new Win32.SHQUERYRBINFO { cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<Win32.SHQUERYRBINFO>() };
-            if (Win32.SHQueryRecycleBin(drive.RootDirectory.FullName, ref info) != 0 || info.i64Size <= 0) continue;
+            if (Win32.SHQueryRecycleBin(root, ref info) != 0 || info.i64Size <= 0) continue;
             items.Add(new JunkItem
             {
-                Id = $"{JunkCategory.recycleBin}:{drive.Name}",
+                Id = $"{JunkCategory.recycleBin}:{root}",
                 Category = JunkCategory.recycleBin,
-                Name = $"휴지통({drive.Name.TrimEnd('\\')})",
-                DisplayPath = drive.Name + "$Recycle.Bin",
+                // 이름 · 설명에 '영구 삭제'를 넣어 둔다: 앱 · AI 요청 확인 창이 항목 이름 · 설명을 그대로 보여 준다
+                Name = RecycleBinName(root),
+                DisplayPath = root + "$Recycle.Bin",
                 Safety = Safety.caution,
-                Note = "1단계는 용량만 보여 줍니다. 비우기는 앱 단계에서 셸의 휴지통 비우기로만 합니다(파일을 직접 지우지 않음).",
+                Note = RecycleBinNote,
                 Size = info.i64Size,
                 FileCount = (int)Math.Min(int.MaxValue, info.i64NumItems),
             });
         }
     }
+
+    /// <summary>휴지통 항목 이름. 휴지통 비우기는 되돌릴 수 없으므로 이름에 그 사실을 적는다.</summary>
+    public static string RecycleBinName(string driveRoot) => $"휴지통 비우기({driveRoot.TrimEnd('\\')}) · 영구 삭제 — 되돌릴 수 없음";
+
+    public const string RecycleBinNote =
+        "영구 삭제 — 되돌릴 수 없음. 휴지통에 있는 파일을 모두 지웁니다(파일을 직접 지우지 않고 셸의 휴지통 비우기로만). 스캔 뒤 휴지통 내용이 바뀌면 비우지 않습니다.";
 
     private void ScanSystemItems(List<JunkItem> items, List<string> unreadable, Func<bool>? isCancelled)
     {

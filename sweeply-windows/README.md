@@ -1,6 +1,6 @@
 # sweeply-windows
 
-Sweeply의 Windows 버전. **1단계: 엔진 + 읽기 전용 CLI + 안전 시험 + CI.** 화면(WPF)과 MCP 도우미는 아직 없다.
+Sweeply의 Windows 버전. 엔진 + 읽기 전용 CLI + 안전 시험 + CI, 그리고 **2단계 앱(WPF): 스마트 스캔 · 큰 파일 찾기 · 설정**. 앱 제거 · AI 연결 페이지는 자리만 있다.
 
 - 스택: C# / .NET 10(LTS). 화면은 나중에 WPF, MCP 도우미는 NativeAOT 콘솔로 붙인다.
 - 설계 근거: 계획 보고서 "Sweeply Windows 버전 — 현황 진단과 계획"(2.2 정리 대상, 2.4 앱 목록, 3장 안전 규칙, 3.5 시험 계획).
@@ -20,7 +20,14 @@ sweeply-windows/
     Cleaning/Cleaner*.cs    지우기 · 휴지통 이동이 있는 유일한 곳
     Scanning/               JunkScanner · LargeFileScanner · AppInventory · FileWalker · UserLocations
   src/Sweeply.Scan/         sweeply-scan.exe (읽기 전용 CLI)
+  src/Sweeply.App/          Sweeply.exe (WPF, .NET 10 Fluent 테마, 자체 포함 단일 exe)
+    Shell/Pages.cs          왼쪽 탐색 페이지 등록부(한 줄 = 한 페이지)
+    Services/Engine.cs      화면 → Sweeply.Core 입구(CoreEngine). Cleaner를 아는 유일한 앱 파일
+    ViewModels/             WPF 없이 시험하는 뷰모델(스마트 스캔 · 큰 파일 · 설정)
+    Views/                  코드로 짠 화면(초안 ui-draft-v1과 같은 모양)
   tests/Sweeply.Core.Tests/ xUnit v3
+  tests/Sweeply.App.Tests/  뷰모델 단위 시험 + 가짜 프로필 종단 시험 + WPF 연기 시험
+  tools/Sweeply.Screens/    화면 캡처 도구(솔루션 밖): real = 이 PC 읽기 전용 스캔(정리 거부 엔진), demo = 가짜 엔진
   tests/BannedApiCanary/    일부러 File.Delete를 부르는 프로젝트(CI가 RS0030으로 실패하는지 확인, 솔루션 밖)
   tests/Sweeply.AotSmoke/   NativeAOT 연기 시험(CI가 게시 · 실행: 스캐너 · WinRT 앱 목록 · IFileOperation, 솔루션 밖)
 ```
@@ -35,6 +42,13 @@ dotnet test Sweeply.slnx
 ```
 
 CI: `.github/workflows/windows.yml`(windows-latest) — 빌드, 시험(심볼릭 링크 · 실제 휴지통 · VHD 마운트 지점 · Cloud Files 가짜 동기화 루트 포함), 금지 API 카나리아, 러너에서 `sweeply-scan` 연기 시험, NativeAOT 게시 · 실행(`Sweeply.AotSmoke` · `sweeply-scan`).
+
+앱 게시(자체 포함 단일 exe, 설치 위치는 `%LOCALAPPDATA%\Programs\Sweeply`, 관리자 불필요):
+
+```powershell
+dotnet publish src/Sweeply.App -p:PublishProfile=win-x64     # → src/Sweeply.App/bin/publish/win-x64/Sweeply.exe
+dotnet run --project tools/Sweeply.Screens -- --mode real --theme dark --out shots   # 화면 캡처(정리하지 않음)
+```
 
 NativeAOT를 로컬에서 게시하려면 Visual Studio의 "C++를 사용한 데스크톱 개발"(링커 + Windows SDK)이 필요하다. `Sweeply.Core`는 `IsAotCompatible`(트리밍 · AOT 분석기 경고 = 오류).
 
@@ -70,3 +84,13 @@ sweeply-scan apps  [--json] [--no-msix]
 ## 정리 대상(1단계에서 스캔하는 것)
 
 보고서 2.2를 따른다. 사용자 임시 파일(마지막 수정 7일 넘은 것만, 안쪽 최근 수정까지 봄), 브라우저 캐시(Chrome · Edge · Whale · Brave · Vivaldi — 프로필은 `Local State`에서, Firefox `cache2`), 앱 캐시(알려진 Electron 앱 허용 목록), INetCache, 썸네일(`thumbcache_*.db`만), 셰이더, 사용자 크래시 덤프, 개발 캐시(npm · Yarn · pip · uv · Gradle · NuGet · Cargo · Go · Playwright · `~\.cache` 도구 허용 목록; 환경변수로 옮긴 위치와 pnpm 저장소는 안내만), 휴지통 용량(`SHQueryRecycleBin`, 1단계는 용량만), 관리자 항목(안내만), Docker · WSL 디스크(안내만).
+
+## 앱(2단계)
+
+- 탐색: 스마트 스캔 · 큰 파일 찾기 · 앱 제거(자리) · AI 연결(자리) · 설정. 글꼴은 Segoe UI Variable Text → Segoe UI → Malgun Gothic, 테마는 Windows 설정을 따른다(`--theme light|dark`로 바꿀 수 있음).
+- **페이지 끼우기**: `src/Sweeply.App/Shell/Pages.cs`의 목록에서 그 페이지 줄의 `Create`만 바꾼다. 예: `new("apps", "\uE71D", "앱 제거", s => new AppsPage(s))`. 페이지는 `UserControl` 하나이고, `AppServices`(엔진 · 확인 창 · 링크 열기 · 설정)를 받는다. 처음 열 때 한 번 만들고 앱이 끝날 때까지 다시 쓴다. 선택: `Badge`(탐색 오른쪽 글자, `INavBadge`), `OnShown`(보일 때마다). 확인 창은 `MainWindow.ShowDialogAsync(close => 내용)`으로 같은 ContentDialog 모양을 쓴다.
+- 스마트 스캔: 분류 스위치는 '주의' 항목까지 켠다(확인 창에서 경고). '안내만'은 고를 수 없고, 시스템 항목에는 설정 › 저장소 열기 단추가 있다. 휴지통 항목은 셸의 휴지통 비우기(`SHEmptyRecycleBinW`, `Cleaner.RecycleBin.cs`, STA 스레드)로만 비우며 확인 창에 '휴지통 비우기 · 영구'로 따로 보인다. 항목 이름 · 설명에도 '영구 삭제 — 되돌릴 수 없음'이 들어 있다(AI 요청 확인 창이 그대로 보여 준다). **비우기 직전에 휴지통 크기 · 개수를 다시 재서 스캔(= 확인 창) 때와 다르면 비우지 않고** '휴지통 내용이 바뀌어 건너뜀'으로 보고한다. 휴지통은 정크를 다 지운 뒤 맨 끝에 드라이브 하나씩 비우고 그때마다 '멈추기'를 본다. 대상 드라이브는 고정 드라이브 중 `subst`가 아닌 것이다(USB로 붙인 외장 디스크가 '고정'으로 보이는 경우는 그대로 포함 — 그 드라이브의 현재 사용자 휴지통만 비운다). 앱에서 큰 파일을 휴지통으로 옮기면 스마트 스캔의 휴지통 항목은 다시 스캔할 때까지 고를 수 없다.
+- 큰 파일: 프로필 안만(AppData · 숨김 · 정션 · OneDrive · 동기화 폴더 · 다른 드라이브 제외), 100 MB 이상을 한 번 스캔하고 기준 크기(기본 500 MB)는 화면에서 거른다. 폴더 바꾸기는 두지 않았다(임의 경로를 받지 않음). 고른 파일은 확인 창 → 휴지통.
+- 정리 전 확인 창은 항상 뜬다(기본 단추 '정리하기' / '휴지통으로 이동', Esc는 취소). 확인 창이 뜬 직후 0.4초와 Enter · Space 자동 반복은 먹는다(길게 누른 Enter로 바로 승인되지 않게). 뷰모델이 확인 창의 답을 받은 뒤에만 엔진을 부르고, 시험이 이를 확인한다.
+- 설정: 새 버전 알림(기본 꺼짐, 켜면 GitHub Releases를 하루 한 번 익명 GET으로 확인만, 내려받기 · 설치 없음, `%LOCALAPPDATA%\Sweeply\settings.json`), 버전, MIT 라이선스.
+- Windows 설정 · 웹 페이지는 WinRT `Launcher`로 연다(`Process.Start` · `ShellExecute` 금지 규칙 유지).

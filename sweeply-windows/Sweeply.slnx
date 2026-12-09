@@ -1,9 +1,11 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/Sweeply.App/Sweeply.App.csproj" />
     <Project Path="src/Sweeply.Core/Sweeply.Core.csproj" />
     <Project Path="src/Sweeply.Scan/Sweeply.Scan.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Sweeply.App.Tests/Sweeply.App.Tests.csproj" />
     <Project Path="tests/Sweeply.Core.Tests/Sweeply.Core.Tests.csproj" />
   </Folder>
 </Solution>
