@@ -179,7 +179,9 @@ internal sealed class FakeTrasher(string bin) : ITrasher
     {
         Directory.CreateDirectory(bin);
         if (Outcome == TrashOutcome.Failed) return new(TrashOutcome.Failed, "가짜 실패");
-        File.Move(item.FinalPath, Path.Combine(bin, Guid.NewGuid().ToString("N") + "-" + Path.GetFileName(item.FinalPath)));
+        string dest = Path.Combine(bin, Guid.NewGuid().ToString("N") + "-" + Path.GetFileName(item.FinalPath));
+        if (item.Kind == GuardedKind.Directory) Directory.Move(item.FinalPath, dest); // 같은 볼륨 이름 바꾸기: 안의 정션은 링크째 옮겨진다
+        else File.Move(item.FinalPath, dest);
         Moved.Add(item.FinalPath);
         return new(Outcome);
     }

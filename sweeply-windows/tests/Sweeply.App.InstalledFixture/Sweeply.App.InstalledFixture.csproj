@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <Compile Remove="InstalledPreview.cs" />
+    <ProjectReference Include="..\..\src\Sweeply.Core\Sweeply.Core.csproj" />
+    <Compile Include="..\TestKit\FakeApp.cs" Link="FakeApp.cs" />
+  </ItemGroup>
+</Project>

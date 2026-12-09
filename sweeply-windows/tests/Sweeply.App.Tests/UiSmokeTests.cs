@@ -4,6 +4,10 @@ using Sweeply.App.Services;
 using Sweeply.App.Shell;
 using Sweeply.App.ViewModels;
 using Sweeply.Core;
+using Sweeply.Core.Tests;
+using Sweeply.Connect;
+using Sweeply.Ui.Uninstall;
+using Microsoft.Win32;
 
 namespace Sweeply.App.Tests;
 
@@ -40,6 +44,15 @@ public class UiSmokeTests
             {
                 try
                 {
+                    using var profile = new FakeProfile();
+                    string registry = @"Software\SweeplyTests\UiSmoke-" + Guid.NewGuid().ToString("N");
+                    var roots = new SoftwareRoots
+                    {
+                        UserHive = RegistryHive.CurrentUser, UserSoftware = registry + @"\User",
+                        MachineHive = RegistryHive.CurrentUser, MachineSoftware = registry + @"\Machine",
+                    };
+                    var env = LeftoverEnvironment.Create(profile.Locations, roots, null, null, null, null, null, null, null);
+                    var paths = new ConnectPaths(profile.Locations.Profile, profile.Locations.RoamingAppData, profile.Locations.LocalAppData, []);
                     var w = new MainWindow(confirm => new AppServices
                     {
                         Engine = engine,
@@ -47,6 +60,8 @@ public class UiSmokeTests
                         Links = new NoLinks(),
                         SettingsStore = new MemorySettings(),
                         Updates = new FakeUpdates(null),
+                        Uninstall = UninstallEngine.CreateForUser(env),
+                        Connector = new McpConnector(paths, Path.Combine(profile.Locations.Profile, "sweeply-mcp.exe")),
                     })
                     { ShowActivated = false, Left = -4000, WindowStartupLocation = WindowStartupLocation.Manual };
                     w.Show();
@@ -59,7 +74,7 @@ public class UiSmokeTests
                     await Task.Delay(200);
                     Assert.Empty(engine.Cleaned); // 확인 창이 떠 있는 동안 정리하지 않는다
                     // Enter를 누르고 있어도(자동 반복) · 창이 뜬 직후의 Enter로는 '정리하기'가 눌리지 않는다
-                    var now = DateTime.UtcNow;
+                    var now = w.DialogOpenedAt.AddMilliseconds(1);
                     Assert.True(w.ShouldSwallowKey(System.Windows.Input.Key.Enter, isRepeat: true, now.AddSeconds(5)));
                     Assert.True(w.ShouldSwallowKey(System.Windows.Input.Key.Space, isRepeat: true, now.AddSeconds(5)));
                     Assert.True(w.ShouldSwallowKey(System.Windows.Input.Key.Enter, isRepeat: false, now));

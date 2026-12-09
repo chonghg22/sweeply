@@ -32,6 +32,16 @@ public sealed partial class Cleaner
         _emptier = emptier ?? new ShellRecycleBinEmptier();
     }
 
+    /// <summary>앱 남은 흔적 정리용(<see cref="CleanLeftovers"/>). 파일 루트 · 레지스트리 뿌리 · 백업 폴더는 이 환경에서만 온다.</summary>
+    public Cleaner(LeftoverEnvironment environment) : this(environment, null) { }
+
+    internal Cleaner(LeftoverEnvironment environment, ITrasher? trasher) : this(environment.User, trasher)
+    {
+        _leftovers = environment;
+    }
+
+    private readonly LeftoverEnvironment? _leftovers;
+
     /// <summary>정크 정리 때 쓰는 검사기: 고른 항목들의 루트만 허용.</summary>
     internal PathGuard DeleteGuard(IEnumerable<string> roots) =>
         new(roots, _locations.ProtectedFolders(), _locations.CloudRoots);
@@ -148,30 +158,31 @@ public sealed partial class Cleaner
 
     // ---- 경로 단위(내부 전용) ----
 
-    internal CleanReport Remove(IReadOnlyList<string> paths, Mode mode, PathGuard guard, Func<bool>? isCancelled = null)
+    internal CleanReport Remove(IReadOnlyList<string> paths, Mode mode, PathGuard guard, Func<bool>? isCancelled = null,
+        bool allowDirectories = false, Func<string, string>? display = null)
     {
         var report = new CleanReport();
         var done = new List<string>();
         foreach (var path in paths)
         {
-            string display = _locations.Display(path);
+            string shown = display?.Invoke(path) ?? _locations.Display(path);
             if (isCancelled?.Invoke() == true)
             {
-                report.SkippedItems.Add(new(display, "취소됨"));
+                report.SkippedItems.Add(new(shown, "취소됨"));
                 continue;
             }
             using var item = guard.Open(path, mode == Mode.Delete ? GuardAccess.Delete : GuardAccess.ReadAttributes, out var rejection);
             if (item is null)
             {
-                report.SkippedItems.Add(new(display, rejection.Describe()));
+                report.SkippedItems.Add(new(shown, rejection.Describe()));
                 continue;
             }
             // 같은 항목이 두 번 오거나 이미 지운 폴더 안이면 건너뛴다
             if (done.Any(d => PathSyntax.IsSameOrUnder(item.FinalPath, d))) continue;
             done.Add(item.FinalPath);
 
-            if (mode == Mode.Delete) DeleteTopLevel(item, guard, display, report, isCancelled);
-            else TrashTopLevel(item, display, report);
+            if (mode == Mode.Delete) DeleteTopLevel(item, guard, shown, report, isCancelled);
+            else TrashTopLevel(item, shown, report, allowDirectories);
         }
         return report;
     }
@@ -240,19 +251,33 @@ public sealed partial class Cleaner
         return false;
     }
 
-    private void TrashTopLevel(GuardedItem item, string display, CleanReport report)
+    private void TrashTopLevel(GuardedItem item, string display, CleanReport report, bool allowDirectories = false)
     {
         if (item.Kind == GuardedKind.ReparsePoint)
         {
             report.SkippedItems.Add(new(display, "정션 · 링크라 옮기지 않음"));
             return;
         }
+        long size;
         if (item.Kind == GuardedKind.Directory)
         {
-            report.SkippedItems.Add(new(display, "폴더는 1단계에서 옮기지 않음"));
-            return;
+            if (!allowDirectories)
+            {
+                report.SkippedItems.Add(new(display, "폴더는 옮기지 않음(큰 파일 찾기는 파일만)"));
+                return;
+            }
+            // 폴더째 옮긴다(같은 볼륨 안 이름 바꾸기라 안의 정션 · 링크는 링크째 옮겨지고 따라가지 않는다).
+            // 클라우드 파일이 들었거나 못 읽는 곳이 있으면 옮기지 않는다.
+            var m = FileWalker.Measure(item.FinalPath);
+            if (m.SkippedCloudFiles > 0) { report.SkippedItems.Add(new(display, PathRejection.CloudFile.Describe())); return; }
+            if (m.HadUnreadable) { report.SkippedItems.Add(new(display, "폴더 안에 읽을 수 없는 곳이 있어 옮기지 않음")); return; }
+            size = m.Bytes;
         }
-        if (FileWalker.Stat(item.FinalPath)?.Length is not { } size)
+        else if (FileWalker.Stat(item.FinalPath)?.Length is { } fileSize)
+        {
+            size = fileSize;
+        }
+        else
         {
             report.SkippedItems.Add(new(display, "파일 크기를 확인할 수 없어 옮기지 않음"));
             return;

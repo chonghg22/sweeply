@@ -24,23 +24,80 @@ public class SafetyRulesTests
 
     private static readonly Regex DeletingApis = new(
         @"SetFileInformationByHandle|DeleteFile|RemoveDirectory|IFileOperation\b|SHFileOperation|SHEmptyRecycleBin|MoveFileEx|MoveFileW|FileDisposition|"
-        + @"File\.Delete|Directory\.Delete|File\.Move|Directory\.Move|\.MoveTo\(|File\.Replace|DeleteOnClose|DELETE_ON_CLOSE|0x0?4000000|RemovePackageAsync|"
-        + @"DeprovisionPackage|Process\.Start|FileIO\.FileSystem|NtSetInformationFile|ZwSetInformationFile|MoveFileWithProgress|ReplaceFile|"
-        + @"ShellExecute|CreateProcess|StorageFile|StorageFolder|IStorageItem|DeleteAsync|MoveAsync|RenameAsync|MoveAndReplaceAsync",
+        + @"File\.Delete|Directory\.Delete|File\.Move|Directory\.Move|\.MoveTo\(|File\.Replace|DeleteOnClose|DELETE_ON_CLOSE|0x0?4000000\b|"
+        + @"FileIO\.FileSystem|NtSetInformationFile|ZwSetInformationFile|MoveFileWithProgress|ReplaceFile|"
+        + @"StorageFile|StorageFolder|IStorageItem|DeleteAsync|MoveAsync|RenameAsync|MoveAndReplaceAsync|"
+        // 레지스트리 지우기 · 쓰기
+        + @"RegDelete|NtDeleteKey|ZwDeleteKey|SHDeleteKey|SHDeleteValue|SHDeleteEmptyKey|DeleteSubKey|DeleteValue|RegSetValue|RegSetKeyValue|SHSetValue|"
+        + @"RegCreateKey|RegRestoreKey|RegReplaceKey|RegLoadKey|RegRenameKey|RegCopyTree|RegSaveKey|NtSetValueKey|NtRenameKey|\.SetValue\(|CreateSubKey",
         RegexOptions.Compiled);
+
+    /// <summary>프로세스를 띄우는 API — Uninstalling/ProcessLauncher.cs 하나만</summary>
+    private static readonly Regex ProcessApis = new(
+        @"CreateProcess|ShellExecute|\bProcess\.Start|WinExec|NtCreateUserProcess",
+        RegexOptions.Compiled);
+
+    /// <summary>스토어 앱 제거 — Uninstalling/AppRemover.Msix.cs 하나만</summary>
+    private static readonly Regex PackageRemovalApis = new(@"RemovePackage|DeprovisionPackage", RegexOptions.Compiled);
+
+    private static List<string> Offenders(Regex api, string allowedFile)
+    {
+        return Sources("src")
+            .Where(s => !Regex.IsMatch(s.Rel.Replace(Path.DirectorySeparatorChar, '/'), allowedFile))
+            .SelectMany(s => s.Text.Split('\n').Select((line, i) => (s.Rel, Line: i + 1, Text: line)))
+            .Where(x => !x.Text.TrimStart().StartsWith("//") && !x.Text.TrimStart().StartsWith("///") && api.IsMatch(x.Text))
+            .Select(x => $"{x.Rel}:{x.Line}: {x.Text.Trim()}")
+            .ToList();
+    }
 
     [Fact]
     public void DeletingApisAppearOnlyInCleanerFiles()
     {
-        var offenders = Sources("src")
-            .Where(s => !Regex.IsMatch(s.Rel, @"^src[\\/]Sweeply\.Core[\\/]Cleaning[\\/]Cleaner[^\\/]*\.cs$"))
-            // 유일한 예외: AI 설정 파일의 원자적 쓰기(ReplaceFileW · MoveFileExW, 실패 때 자기 임시 파일만 DeleteFileW). 아래 시험이 범위를 고정한다.
-            .Where(s => !Regex.IsMatch(s.Rel, @"^src[\\/]Sweeply\.Connect[\\/]AtomicConfigWrite\.cs$"))
-            .SelectMany(s => s.Text.Split('\n').Select((line, i) => (s.Rel, Line: i + 1, Text: line)))
-            .Where(x => !x.Text.TrimStart().StartsWith("//") && !x.Text.TrimStart().StartsWith("///") && DeletingApis.IsMatch(x.Text))
-            .Select(x => $"{x.Rel}:{x.Line}: {x.Text.Trim()}")
-            .ToList();
-        Assert.True(offenders.Count == 0, "Cleaner 밖에서 지우기 · 옮기기 API:\n" + string.Join('\n', offenders));
+        var offenders = Offenders(DeletingApis, @"^src/Sweeply\.Core/Cleaning/Cleaner[^/]*\.cs$|^src/Sweeply\.Connect/AtomicConfigWrite\.cs$");
+        Assert.True(offenders.Count == 0, "Cleaner 밖에서 지우기 · 옮기기 · 레지스트리 쓰기 API:\n" + string.Join('\n', offenders));
+    }
+
+    [Fact]
+    public void ProcessLaunchingAppearsOnlyInTheLauncher()
+    {
+        var offenders = Offenders(ProcessApis, @"^src/Sweeply\.Core/Uninstalling/ProcessLauncher\.cs$");
+        Assert.True(offenders.Count == 0, "ProcessLauncher 밖에서 프로세스 실행:\n" + string.Join('\n', offenders));
+        var removal = Offenders(PackageRemovalApis, @"^src/Sweeply\.Core/Uninstalling/AppRemover\.Msix\.cs$");
+        Assert.True(removal.Count == 0, "AppRemover.Msix 밖에서 스토어 앱 제거:\n" + string.Join('\n', removal));
+        // 사용자 범위 런처에는 관리자 승격과 셸 호출이 없다.
+        var launcher = Sources("src").Single(s => s.Rel.EndsWith("ProcessLauncher.cs")).Text;
+        Assert.DoesNotContain("\"open\"", launcher);
+        Assert.DoesNotContain("runas", launcher, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("ShellExecuteExW", launcher);
+        Assert.Null(typeof(PathGuard).Assembly.GetType("Sweeply.Core.Elevation.ElevationClient"));
+        Assert.Contains("CheckExecutable(exe);", launcher);
+        Assert.DoesNotContain("cmd.exe", launcher);
+    }
+
+    [Fact]
+    public void BannedApiExceptionIsOnlyTheMsixRemoverInEditorConfig()
+    {
+        var cfg = File.ReadAllLines(Path.Combine(WindowsDir(), ".editorconfig"));
+        var sections = new List<string>();
+        string? current = null;
+        foreach (var line in cfg.Select(l => l.Trim()))
+        {
+            if (line.StartsWith('[')) current = line;
+            else if (line.Contains("RS0030", StringComparison.Ordinal) && !line.StartsWith('#')) sections.Add(current ?? "(전역)");
+        }
+        Assert.Equal(["[src/Sweeply.Core/Uninstalling/AppRemover.Msix.cs]"], sections);
+        // 그 파일은 다른 금지 API를 부르지 않는다
+        var msix = Sources("src").Single(s => s.Rel.EndsWith("AppRemover.Msix.cs")).Text;
+        foreach (var banned in File.ReadAllLines(Path.Combine(WindowsDir(), "BannedSymbols.txt")).Where(l => l.Length > 2 && !l.Contains("RemovePackageAsync")))
+        {
+            var member = banned.Split(';')[0][2..].Split('(')[0];
+            var name = member[(member.LastIndexOf('.') + 1)..];
+            if (name is "Start" or "Delete" or "Move" or "Copy" or "Replace") Assert.DoesNotContain("." + name + "(", msix);
+        }
+        foreach (var other in Directory.EnumerateFiles(WindowsDir(), ".editorconfig", SearchOption.AllDirectories)
+                     .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}") && !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")))
+            if (!string.Equals(other, Path.Combine(WindowsDir(), ".editorconfig"), StringComparison.OrdinalIgnoreCase))
+                Assert.DoesNotContain("RS0030", File.ReadAllText(other));
     }
 
     [Fact]
@@ -75,6 +132,10 @@ public class SafetyRulesTests
     public void BannedApiRuleIsNeverSuppressedInSources()
     {
         var hits = Sources("src").Where(s => s.Text.Contains("RS0030")).Select(s => s.Rel).ToList();
+        foreach (var s in new[] { "M:Microsoft.Win32.RegistryKey.DeleteSubKeyTree(System.String)", "M:Microsoft.Win32.RegistryKey.DeleteValue(System.String)",
+                     "M:Microsoft.Win32.RegistryKey.SetValue(System.String,System.Object)", "M:Microsoft.Win32.RegistryKey.CreateSubKey(System.String)",
+                     "M:Microsoft.Win32.RegistryKey.OpenSubKey(System.String,System.Boolean)" })
+            Assert.Contains(s, File.ReadAllText(Path.Combine(WindowsDir(), "BannedSymbols.txt")));
         Assert.Empty(hits);
         var props = File.ReadAllText(Path.Combine(WindowsDir(), "Directory.Build.props"));
         Assert.Contains("Microsoft.CodeAnalysis.BannedApiAnalyzers", props);

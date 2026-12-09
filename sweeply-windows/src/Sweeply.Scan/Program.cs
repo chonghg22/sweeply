@@ -12,6 +12,7 @@ namespace Sweeply.Scan;
 /// sweeply-scan junk  [--json]
 /// sweeply-scan large [--json] [--min-mb 100] [--root &lt;프로필 안 폴더&gt;] [--limit 50]
 /// sweeply-scan apps  [--json] [--no-msix]
+/// sweeply-scan leftovers --app <앱 이름 또는 ID> [--json]
 /// </code>
 /// </summary>
 public static class Program
@@ -23,6 +24,8 @@ public static class Program
           sweeply-scan junk  [--json]
           sweeply-scan large [--json] [--min-mb 100] [--root <프로필 안 폴더>] [--limit 50]
           sweeply-scan apps  [--json] [--no-msix]
+          sweeply-scan leftovers --app <앱 이름 또는 ID> [--json]
+              앱의 남은 흔적을 찾기만 한다. 설치된 앱이면 "아직 설치됨"과 함께 지금 그 앱이 쓰는 곳을 보여 준다.
           sweeply-scan --version
         """;
 
@@ -85,6 +88,25 @@ public static class Program
                 else WriteApps(result, stdout);
                 return 0;
             }
+            case "leftovers":
+            {
+                if (opts.App is null) { stderr.WriteLine("오류: --app <앱 이름 또는 ID>가 필요함"); return 2; }
+                var apps = AppInventory.Scan(includeMsix: true).Apps;
+                var matches = apps.Where(a => a.Id.Equals(opts.App, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (matches.Count == 0) matches = apps.Where(a => a.Name.Equals(opts.App, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (matches.Count == 0) matches = apps.Where(a => a.Name.Contains(opts.App, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (matches.Count != 1)
+                {
+                    stderr.WriteLine(matches.Count == 0 ? $"오류: '{opts.App}' 앱을 찾지 못함" : $"오류: '{opts.App}'에 맞는 앱이 {matches.Count}개 — ID로 고르세요:");
+                    foreach (var m in matches.Take(20)) stderr.WriteLine($"  {m.Id}  {m.Name}");
+                    return 2;
+                }
+                var result = new LeftoverScanner(LeftoverEnvironment.Current).Scan(AppIdentity.From(matches[0]),
+                    new LeftoverScanner.Options { IncludeAdmin = false });
+                if (opts.Json) stdout.WriteLine(JsonSerializer.Serialize(result, ScanJson.Relaxed.LeftoverScanResult));
+                else WriteLeftovers(result, stdout);
+                return 0;
+            }
             default:
                 stderr.WriteLine($"오류: 모르는 명령 '{args[0]}'");
                 stderr.WriteLine(Usage);
@@ -92,14 +114,14 @@ public static class Program
         }
     }
 
-    internal sealed record Options(bool Json, long MinMb, string? Root, int Limit, bool NoMsix, string? Error)
+    internal sealed record Options(bool Json, long MinMb, string? Root, int Limit, bool NoMsix, string? Error, string? App = null)
     {
         public static Options Parse(IEnumerable<string> args)
         {
             bool json = false, noMsix = false;
             long minMb = 100;
             int limit = 50;
-            string? root = null;
+            string? root = null, app = null;
             var list = args.ToList();
             for (int i = 0; i < list.Count; i++)
             {
@@ -110,10 +132,11 @@ public static class Program
                     case "--min-mb" when i + 1 < list.Count && long.TryParse(list[i + 1], out var m) && m > 0: minMb = m; i++; break;
                     case "--limit" when i + 1 < list.Count && int.TryParse(list[i + 1], out var l) && l >= 0: limit = l; i++; break;
                     case "--root" when i + 1 < list.Count: root = list[++i]; break;
+                    case "--app" when i + 1 < list.Count: app = list[++i]; break;
                     default: return new(json, minMb, root, limit, noMsix, $"모르는 옵션 또는 값이 없음: {list[i]}");
                 }
             }
-            return new(json, minMb, root, limit, noMsix, null);
+            return new(json, minMb, root, limit, noMsix, null, app);
         }
     }
 
@@ -138,6 +161,28 @@ public static class Program
         o.WriteLine($"큰 파일({Format.Bytes(r.MinimumSize)} 이상) · {r.Root} (읽기 전용)");
         foreach (var f in r.Files) o.WriteLine($"{Format.Bytes(f.Size),10}  {f.Id}");
         o.WriteLine($"{r.Files.Count}개 · 건너뛴 정션 · 링크 · OneDrive {r.Skipped.Count}개");
+    }
+
+    private static void WriteLeftovers(LeftoverScanResult r, TextWriter o)
+    {
+        o.WriteLine($"남은 흔적 찾기 · {r.App.Name} ({r.App.Publisher}) · {r.Elapsed.TotalSeconds:0.0}초 (읽기 전용)");
+        if (r.Verdict == RemovalVerdict.stillInstalled)
+            o.WriteLine("앱이 아직 설치돼 있습니다 — 아래는 지금 이 앱이 쓰는 곳이고, Sweeply는 제거 전에는 정리하지 않습니다.");
+        foreach (var g in r.Items.GroupBy(i => (i.RequiresAdmin, i.Confidence)))
+        {
+            o.WriteLine();
+            o.WriteLine($"[{(g.Key.RequiresAdmin ? "관리자 필요 · " : "")}{g.Key.Confidence switch { LeftoverConfidence.exact => "정확히 일치", LeftoverConfidence.nameOnly => "이름만 비슷", _ => "함께 쓰는 곳" }}]");
+            foreach (var i in g)
+                o.WriteLine($"  {(i.SelectedByDefault ? "[v]" : "[ ]")} {(i.IsRegistry ? "" : Format.Bytes(i.Size)),9}  {i.Display}  — {i.Reason}{(i.Warning is null ? "" : " ⚠ " + i.Warning)}");
+        }
+        if (r.Skipped.Count > 0)
+        {
+            o.WriteLine();
+            o.WriteLine("[건너뜀]");
+            foreach (var s in r.Skipped) o.WriteLine($"  {s.Display} — {s.Reason}");
+        }
+        o.WriteLine();
+        o.WriteLine($"{r.Items.Count}개 · 기본 선택 {r.DefaultSelection.Count}개");
     }
 
     private static void WriteApps(AppInventoryResult r, TextWriter o)
@@ -192,6 +237,7 @@ public sealed record JunkReport
 [JsonSerializable(typeof(JunkReport))]
 [JsonSerializable(typeof(LargeFileScanResult))]
 [JsonSerializable(typeof(AppInventoryResult))]
+[JsonSerializable(typeof(LeftoverScanResult))]
 internal sealed partial class ScanJson : JsonSerializerContext
 {
     /// <summary>한글을 이스케이프하지 않는 출력용</summary>

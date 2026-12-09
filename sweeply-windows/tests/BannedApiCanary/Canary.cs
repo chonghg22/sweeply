@@ -7,5 +7,7 @@ public static class Canary
     public static void DeleteTree(string path) => System.IO.Directory.Delete(path, true);
     public static object WinRtDelete(Windows.Storage.StorageFile f) => f.DeleteAsync();
     public static object WinRtFolderDelete(Windows.Storage.StorageFolder f) => f.DeleteAsync();
+    public static void RegistryDelete(Microsoft.Win32.RegistryKey k) => k.DeleteSubKeyTree("x");
+    public static void RegistryWrite(Microsoft.Win32.RegistryKey k) => k.SetValue("x", 1);
     public static object RemovePackage(Windows.Management.Deployment.PackageManager pm) => pm.RemovePackageAsync("x");
 }

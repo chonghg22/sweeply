@@ -196,6 +196,19 @@ public sealed record AppEntry
     public string? UninstallNote { get; init; }
     /// <summary>같은 이름이 64/32비트 양쪽에 있어 묶은 경우 나머지 출처</summary>
     public IReadOnlyList<AppSource> AlsoIn { get; init; } = [];
+    /// <summary>Uninstall 키 이름(Win32). MSI 앱이면 보통 제품 코드(<c>{GUID}</c>)다.</summary>
+    public string? KeyName { get; init; }
+    /// <summary>제품 코드(<c>{GUID}</c>): 키 이름이 GUID이거나 msiexec 명령에 든 GUID. 없으면 null.</summary>
+    public string? ProductCode { get; init; }
+    /// <summary>레지스트리에 적힌 제거 명령(표시용). 실행할 때는 레지스트리에서 다시 읽는다.</summary>
+    public string? UninstallCommand { get; init; }
+    /// <summary>MSIX 패키지 전체 이름 · 패밀리 이름</summary>
+    public string? PackageFullName { get; init; }
+    public string? PackageFamilyName { get; init; }
+
+    /// <summary>모든 사용자용 설치(HKLM)인지</summary>
+    [JsonIgnore] public bool IsMachineWide => Source is AppSource.win32Machine64 or AppSource.win32Machine32;
+    [JsonIgnore] public bool IsRemovable => UninstallKind is UninstallKind.executable or UninstallKind.msiexec or UninstallKind.msixPackage;
 }
 
 public sealed record AppInventoryResult
@@ -203,4 +216,5 @@ public sealed record AppInventoryResult
     public required DateTimeOffset ScannedAt { get; init; }
     public required IReadOnlyList<AppEntry> Apps { get; init; }
     public IReadOnlyList<string> Errors { get; init; } = [];
+    internal IReadOnlyList<UninstallRecord> UninstallRecords { get; init; } = [];
 }

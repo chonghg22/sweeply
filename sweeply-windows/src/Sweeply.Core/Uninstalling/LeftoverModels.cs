@@ -1,0 +1,110 @@
+using System.Text.Json.Serialization;
+
+namespace Sweeply.Core;
+
+[JsonConverter(typeof(JsonStringEnumConverter<LeftoverKind>))]
+public enum LeftoverKind { folder, file, shortcut, registryKey }
+
+/// <summary>남은 흔적의 확신도</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<LeftoverConfidence>))]
+public enum LeftoverConfidence
+{
+    /// <summary>게시자 · 앱 이름 · 설치 경로 · 제품 코드가 정확히 맞음. 기본 선택(관리자 항목 제외).</summary>
+    exact,
+    /// <summary>이름만 비슷함. 다른 앱의 것일 수 있어 기본 해제.</summary>
+    nameOnly,
+    /// <summary>같은 게시자의 공용 폴더 · 키처럼 다른 앱과 함께 쓸 수 있는 곳. 기본 해제 + 경고.</summary>
+    shared,
+}
+
+/// <summary>남은 흔적을 찾은 앱(스캔 질의). 앱이 이미 지워졌으므로 레지스트리가 아니라 이 값으로 찾는다.</summary>
+public sealed record AppIdentity
+{
+    public required string Name { get; init; }
+    public string? Publisher { get; init; }
+    public string? Version { get; init; }
+    /// <summary>원래 설치 위치(힌트). 그대로 믿지 않고, 앱 이름과 맞는 정해진 꼴일 때만 후보로 쓴다.</summary>
+    public string? InstallLocation { get; init; }
+    public string? ProductCode { get; init; }
+    public AppSource Source { get; init; }
+    public string? KeyName { get; init; }
+    public string? PackageFamilyName { get; init; }
+
+    public static AppIdentity From(AppEntry a) => new()
+    {
+        Name = a.Name,
+        Publisher = a.Publisher,
+        Version = a.Version,
+        InstallLocation = a.InstallLocation,
+        ProductCode = a.ProductCode,
+        Source = a.Source,
+        KeyName = a.Source == AppSource.msix ? null : a.KeyName,
+        PackageFamilyName = a.PackageFamilyName,
+    };
+}
+
+/// <summary>남은 흔적 하나. <see cref="Id"/>는 위치에서 정해지는 값이라(같은 위치 → 같은 ID) 다시 찾아도 같다.</summary>
+public sealed record LeftoverItem
+{
+    public required string Id { get; init; }
+    public required LeftoverKind Kind { get; init; }
+    /// <summary>실제 위치: 파일은 절대 경로, 레지스트리는 <c>HKCU\…</c> · <c>HKLM\…</c></summary>
+    public required string Location { get; init; }
+    /// <summary>표시용 위치(<c>%APPDATA%\…</c>, <c>시작 메뉴\프로그램\…</c>, <c>HKCU\Software\…</c>)</summary>
+    public required string Display { get; init; }
+    public required LeftoverConfidence Confidence { get; init; }
+    /// <summary>Program Files · ProgramData · 모든 사용자 시작 메뉴 · HKLM — 정리하려면 UAC 도우미가 필요</summary>
+    public bool RequiresAdmin { get; init; }
+    /// <summary>왜 이 앱의 것으로 보는지(한국어 한 줄)</summary>
+    public required string Reason { get; init; }
+    /// <summary>다른 앱과 함께 쓸 수 있다는 경고 등</summary>
+    public string? Warning { get; init; }
+    public long Size { get; init; }
+    public int FileCount { get; init; }
+    /// <summary>레지스트리: 값 수 + 하위 키 수</summary>
+    public int ValueCount { get; init; }
+
+    [JsonIgnore] public bool IsRegistry => Kind == LeftoverKind.registryKey;
+    /// <summary>정확히 일치 · 경고 없음 · 관리자 불필요일 때만 기본 선택</summary>
+    [JsonIgnore] public bool SelectedByDefault => Confidence == LeftoverConfidence.exact && Warning is null && !RequiresAdmin;
+}
+
+public sealed record LeftoverSkip(string Display, string Reason);
+
+[JsonConverter(typeof(JsonStringEnumConverter<RemovalVerdict>))]
+public enum RemovalVerdict
+{
+    /// <summary>앱이 목록에서 사라졌다(또는 Uninstall 키만 남고 제거 프로그램 · 설치 폴더가 없다)</summary>
+    removed,
+    /// <summary>아직 설치돼 있다 — 남은 흔적은 정리하지 않는다(찾기만은 미리보기로 가능)</summary>
+    stillInstalled,
+}
+
+public sealed record LeftoverScanResult
+{
+    public required AppIdentity App { get; init; }
+    public required DateTimeOffset ScannedAt { get; init; }
+    public required RemovalVerdict Verdict { get; init; }
+    public required IReadOnlyList<LeftoverItem> Items { get; init; }
+    public IReadOnlyList<LeftoverSkip> Skipped { get; init; } = [];
+    public TimeSpan Elapsed { get; init; }
+
+    public LeftoverItem? Item(string id) => Items.FirstOrDefault(i => i.Id == id);
+    public IReadOnlySet<string> DefaultSelection => Items.Where(i => i.SelectedByDefault).Select(i => i.Id).ToHashSet();
+}
+
+/// <summary>남은 흔적 정리 결과(항목마다)</summary>
+public sealed record LeftoverOutcome(string Id, string Display, LeftoverKind Kind, bool RequiresAdmin, bool Done, string? Reason, long Bytes);
+
+public sealed record LeftoverCleanReport
+{
+    public required IReadOnlyList<LeftoverOutcome> Outcomes { get; init; }
+    /// <summary>레지스트리 백업(.reg) 경로. 지운 키가 없으면 null.</summary>
+    public string? BackupPath { get; init; }
+    public IReadOnlyList<string> PermanentlyDeleted { get; init; } = [];
+
+    [JsonIgnore] public long TrashedBytes => Outcomes.Where(o => o.Done && o.Kind != LeftoverKind.registryKey).Sum(o => o.Bytes);
+    [JsonIgnore] public int TrashedCount => Outcomes.Count(o => o.Done && o.Kind != LeftoverKind.registryKey);
+    [JsonIgnore] public int RegistryDeleted => Outcomes.Count(o => o.Done && o.Kind == LeftoverKind.registryKey);
+    [JsonIgnore] public int SkippedCount => Outcomes.Count(o => !o.Done);
+}

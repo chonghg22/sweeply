@@ -340,7 +340,7 @@ internal sealed partial class ToolKit(McpEnvironment env)
         bool removable = app.UninstallKind is UninstallKind.executable or UninstallKind.msiexec or UninstallKind.msixPackage;
         string how = app.UninstallKind switch
         {
-            UninstallKind.executable or UninstallKind.msiexec => "the app's own uninstaller would run (it may ask for administrator rights itself)",
+            UninstallKind.executable or UninstallKind.msiexec => "remove this app from Windows Settings",
             UninstallKind.msixPackage => "the Store app would be removed for the current user",
             UninstallKind.manual => "it must be uninstalled manually: " + (app.UninstallNote ?? "its uninstall command needs a shell"),
             _ => "it cannot be removed: " + (app.UninstallNote ?? "Windows marks it as not removable"),

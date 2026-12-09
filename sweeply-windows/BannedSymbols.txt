@@ -17,7 +17,7 @@ M:System.IO.FileInfo.Replace(System.String,System.String);덮어쓰기 금지
 M:System.IO.FileInfo.Replace(System.String,System.String,System.Boolean);덮어쓰기 금지
 F:System.IO.FileOptions.DeleteOnClose;닫을 때 지우기 금지
 T:Microsoft.VisualBasic.FileIO.FileSystem;지우기 · 휴지통은 Cleaner만 한다
-M:System.Diagnostics.Process.Start;프로세스 실행 금지(언인스톨러 실행기는 2단계에서 따로 허용)
+M:System.Diagnostics.Process.Start;프로세스 실행 금지(제거 프로그램 · UAC 도우미는 Uninstalling/ProcessLauncher.cs의 CreateProcessW만)
 M:System.Diagnostics.Process.Start(System.String);프로세스 실행 금지
 M:System.Diagnostics.Process.Start(System.String,System.String);프로세스 실행 금지
 M:System.Diagnostics.Process.Start(System.String,System.Collections.Generic.IEnumerable{System.String});프로세스 실행 금지
@@ -28,7 +28,28 @@ T:Windows.Storage.StorageFile;WinRT 파일 API(DeleteAsync · MoveAsync · Renam
 T:Windows.Storage.StorageFolder;WinRT 폴더 API(DeleteAsync · RenameAsync)는 쓰지 않는다
 T:Windows.Storage.IStorageItem;WinRT 항목 지우기 · 이름 바꾸기는 쓰지 않는다
 T:Windows.Storage.IStorageFile;WinRT 파일 옮기기 · 바꾸기는 쓰지 않는다
-M:Windows.Management.Deployment.PackageManager.RemovePackageAsync(System.String);앱 제거는 2단계 제거 실행기에서만
-M:Windows.Management.Deployment.PackageManager.RemovePackageAsync(System.String,Windows.Management.Deployment.RemovalOptions);앱 제거는 2단계 제거 실행기에서만
-M:Windows.Management.Deployment.PackageManager.DeprovisionPackageForAllUsersAsync(System.String);앱 제거는 2단계 제거 실행기에서만
+M:Windows.Management.Deployment.PackageManager.RemovePackageAsync(System.String);스토어 앱 제거는 Uninstalling/AppRemover.Msix.cs만(.editorconfig 예외)
+M:Windows.Management.Deployment.PackageManager.RemovePackageAsync(System.String,Windows.Management.Deployment.RemovalOptions);스토어 앱 제거는 Uninstalling/AppRemover.Msix.cs만(.editorconfig 예외)
+M:Windows.Management.Deployment.PackageManager.DeprovisionPackageForAllUsersAsync(System.String);스토어 앱 제거는 Uninstalling/AppRemover.Msix.cs만(.editorconfig 예외)
 M:System.IO.File.Copy(System.String,System.String,System.Boolean);덮어쓰기 금지
+M:Microsoft.Win32.RegistryKey.DeleteSubKey(System.String);레지스트리 지우기는 Cleaner(Cleaner.Registry.cs)만 한다 — .reg 백업 뒤 허용 목록 키만
+M:Microsoft.Win32.RegistryKey.DeleteSubKey(System.String,System.Boolean);레지스트리 지우기는 Cleaner만 한다
+M:Microsoft.Win32.RegistryKey.DeleteSubKeyTree(System.String);레지스트리 지우기는 Cleaner만 한다
+M:Microsoft.Win32.RegistryKey.DeleteSubKeyTree(System.String,System.Boolean);레지스트리 지우기는 Cleaner만 한다
+M:Microsoft.Win32.RegistryKey.DeleteValue(System.String);레지스트리 지우기는 Cleaner만 한다
+M:Microsoft.Win32.RegistryKey.DeleteValue(System.String,System.Boolean);레지스트리 지우기는 Cleaner만 한다
+M:Microsoft.Win32.RegistryKey.SetValue(System.String,System.Object);레지스트리에 쓰지 않는다
+M:Microsoft.Win32.RegistryKey.SetValue(System.String,System.Object,Microsoft.Win32.RegistryValueKind);레지스트리에 쓰지 않는다
+M:Microsoft.Win32.RegistryKey.CreateSubKey(System.String);레지스트리에 쓰지 않는다
+M:Microsoft.Win32.RegistryKey.CreateSubKey(System.String,System.Boolean);레지스트리에 쓰지 않는다
+M:Microsoft.Win32.RegistryKey.CreateSubKey(System.String,Microsoft.Win32.RegistryKeyPermissionCheck);레지스트리에 쓰지 않는다
+M:Microsoft.Win32.RegistryKey.CreateSubKey(System.String,Microsoft.Win32.RegistryKeyPermissionCheck,Microsoft.Win32.RegistryOptions);레지스트리에 쓰지 않는다
+M:Microsoft.Win32.RegistryKey.CreateSubKey(System.String,Microsoft.Win32.RegistryKeyPermissionCheck,System.Security.AccessControl.RegistrySecurity);레지스트리에 쓰지 않는다
+M:Microsoft.Win32.RegistryKey.CreateSubKey(System.String,Microsoft.Win32.RegistryKeyPermissionCheck,Microsoft.Win32.RegistryOptions,System.Security.AccessControl.RegistrySecurity);레지스트리에 쓰지 않는다
+M:Microsoft.Win32.RegistryKey.CreateSubKey(System.String,System.Boolean,Microsoft.Win32.RegistryOptions);레지스트리에 쓰지 않는다
+M:Microsoft.Win32.Registry.SetValue(System.String,System.String,System.Object);레지스트리에 쓰지 않는다
+M:Microsoft.Win32.Registry.SetValue(System.String,System.String,System.Object,Microsoft.Win32.RegistryValueKind);레지스트리에 쓰지 않는다
+M:Microsoft.Win32.RegistryKey.OpenSubKey(System.String,System.Boolean);쓰기 권한으로 열지 않는다(읽기 전용 OpenSubKey(string)만)
+M:Microsoft.Win32.RegistryKey.OpenSubKey(System.String,Microsoft.Win32.RegistryKeyPermissionCheck);쓰기 권한으로 열지 않는다
+M:Microsoft.Win32.RegistryKey.OpenSubKey(System.String,Microsoft.Win32.RegistryKeyPermissionCheck,System.Security.AccessControl.RegistryRights);쓰기 권한으로 열지 않는다
+M:Microsoft.Win32.RegistryKey.OpenSubKey(System.String,System.Security.AccessControl.RegistryRights);쓰기 권한으로 열지 않는다

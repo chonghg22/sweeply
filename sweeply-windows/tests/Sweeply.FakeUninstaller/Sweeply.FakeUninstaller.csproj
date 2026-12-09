@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 시험 · 미리보기용 가짜 제거 프로그램. 임시 폴더의 가짜 앱과 HKCU\Software\SweeplyTests 아래 시험 키만 다룬다. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>Sweeply.FakeUninstaller</AssemblyName>
+    <RootNamespace>Sweeply.FakeUninstaller</RootNamespace>
+  </PropertyGroup>
+</Project>

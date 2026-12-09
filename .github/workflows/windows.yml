@@ -81,7 +81,7 @@ jobs:
           $out = dotnet build tests/BannedApiCanary -c Release 2>&1 | Out-String
           if ($LASTEXITCODE -eq 0) { Write-Error "금지 API를 부르는 카나리아가 빌드되었다 — BannedApiAnalyzers가 동작하지 않음"; exit 1 }
           if ($out -notmatch 'RS0030') { Write-Host $out; Write-Error "카나리아가 RS0030이 아닌 이유로 실패함"; exit 1 }
-          foreach ($api in 'File.Delete', 'Directory.Delete', 'StorageFile', 'StorageFolder', 'RemovePackageAsync') {
+          foreach ($api in 'File.Delete', 'Directory.Delete', 'StorageFile', 'StorageFolder', 'RemovePackageAsync', 'DeleteSubKeyTree', 'SetValue') {
             if ($out -notmatch "RS0030[^`r`n]*$api") { Write-Host $out; Write-Error "카나리아의 $api 호출이 RS0030으로 막히지 않음"; exit 1 }
           }
           Write-Host "카나리아가 RS0030으로 실패함(정상)"
@@ -97,8 +97,34 @@ jobs:
           $j.categories | Format-Table id, totalBytes, removableBytes, itemCount
           & $exe large --json --min-mb 50 | Out-Null
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          & $exe apps --json | Out-Null
+          & $exe apps --json | Out-File -Encoding utf8 apps.json
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          # 남은 흔적 찾기(읽기 전용): 러너에 설치된 Win32 앱 몇 개로 돌려 본다(설치돼 있으니 "아직 설치됨" 미리보기)
+          $apps = (Get-Content apps.json -Raw | ConvertFrom-Json).apps | Where-Object { $_.source -ne 'msix' } | Select-Object -First 3
+          foreach ($a in $apps) {
+            & $exe leftovers --app $a.id --json | Out-File -Encoding utf8 leftovers.json
+            if ($LASTEXITCODE -ne 0) { Write-Error "leftovers 실패: $($a.id)"; exit 1 }
+            $l = Get-Content leftovers.json -Raw | ConvertFrom-Json
+            Write-Host "$($a.name): $($l.verdict), 항목 $($l.items.Count)개, 건너뜀 $($l.skipped.Count)개"
+          }
+
+      - name: 앱 제거 화면 미리보기(가짜 앱 흐름 끝까지, PrintWindow 캡처)
+        run: |
+          $p = "tests/Sweeply.Ui.Preview/bin/Release/net10.0-windows10.0.19041.0/Sweeply.Ui.Preview.exe"
+          New-Item -ItemType Directory -Force screens | Out-Null
+          foreach ($s in 'list', 'leftovers', 'confirm', 'done') {
+            $proc = Start-Process -FilePath $p -ArgumentList '--screen', $s, '--theme', 'light', '--height', '1100', '--out', "screens/$s.png" -PassThru -Wait
+            if ($proc.ExitCode -ne 0 -or -not (Test-Path "screens/$s.png")) { Write-Error "미리보기 $s 실패"; exit 1 }
+          }
+          if (Test-Path HKCU:\Software\SweeplyTests) { Write-Error "시험 키가 남음"; exit 1 }
+
+      - name: 미리보기 화면 올리기
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uninstall-screens
+          path: sweeply-windows/screens/*.png
+          if-no-files-found: ignore
 
       - name: NativeAOT 게시 · 실행(엔진 연기 시험 + 읽기 전용 CLI)
         run: |

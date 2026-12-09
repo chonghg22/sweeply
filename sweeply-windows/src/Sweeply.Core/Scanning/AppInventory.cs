@@ -50,15 +50,42 @@ public static partial class AppInventory
 {
     private const string UninstallKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
 
-    public static AppInventoryResult Scan(bool includeMsix = true)
+    public static AppInventoryResult Scan(bool includeMsix = true) => Scan(SoftwareRoots.Real, includeMsix);
+
+    /// <summary>주어진 레지스트리 뿌리에서 읽는다(시험은 <c>HKCU\Software\SweeplyTests\…</c> 아래 가짜 뿌리).</summary>
+    public static AppInventoryResult Scan(SoftwareRoots roots, bool includeMsix)
     {
         var errors = new List<string>();
-        var records = new List<UninstallRecord>();
-        records.AddRange(ReadUninstallKeys(RegistryHive.LocalMachine, RegistryView.Registry64, AppSource.win32Machine64, errors));
-        records.AddRange(ReadUninstallKeys(RegistryHive.LocalMachine, RegistryView.Registry32, AppSource.win32Machine32, errors));
-        records.AddRange(ReadUninstallKeys(RegistryHive.CurrentUser, RegistryView.Default, AppSource.win32User, errors));
+        var records = ReadUninstallRecords(roots, errors);
         var packages = includeMsix ? ReadPackages(errors) : [];
-        return new AppInventoryResult { ScannedAt = DateTimeOffset.Now, Apps = Build(records, packages), Errors = errors };
+        return new AppInventoryResult { ScannedAt = DateTimeOffset.Now, Apps = Build(records, packages), Errors = errors, UninstallRecords = records };
+    }
+
+    /// <summary>Uninstall 키 셋을 모두 읽는다(걸러 내기 전).</summary>
+    public static List<UninstallRecord> ReadUninstallRecords(SoftwareRoots roots, List<string>? errors = null)
+    {
+        errors ??= [];
+        var records = new List<UninstallRecord>();
+        foreach (var (source, key) in roots.UninstallKeys())
+            records.AddRange(ReadUninstallKeys(key, source, errors));
+        return records;
+    }
+
+    /// <summary>Uninstall 키 하나를 다시 읽는다(제거를 실행하기 직전, 화면이 넘긴 값을 믿지 않으려고). 없으면 null.</summary>
+    public static UninstallRecord? ReadOne(SoftwareRoots roots, AppSource source, string keyName)
+    {
+        if (keyName.Length == 0 || keyName.Contains('\\')) return null;
+        if (roots.UninstallKeyOf(source, keyName) is not { } loc) return null;
+        try
+        {
+            using var baseKey = RegistryKey.OpenBaseKey(loc.Hive, RegistryView.Registry64);
+            using var k = baseKey.OpenSubKey(loc.SubKey);
+            return k is null ? null : ToRecord(k, source, keyName);
+        }
+        catch (Exception e) when (e is System.Security.SecurityException or UnauthorizedAccessException or IOException)
+        {
+            return null;
+        }
     }
 
     /// <summary>걸러 내고(시스템 구성 요소 · 업데이트 · 제거 명령 없음) 같은 이름을 묶는다.</summary>
@@ -77,6 +104,9 @@ public static partial class AppInventory
             if (string.IsNullOrWhiteSpace(r.UninstallString)) continue;
 
             var (kind, note) = ClassifyUninstall(r.UninstallString!, r.WindowsInstaller == 1);
+            string? productCode = ProductCodeOf(r.KeyName, r.UninstallString);
+            if (kind == UninstallKind.msiexec && productCode is null)
+                (kind, note) = (UninstallKind.manual, "msiexec 명령에서 제품 코드를 찾을 수 없음");
             string dedupeKey = r.DisplayName!.Trim() + "\u0000" + (r.Publisher ?? "").Trim();
             if (byName.TryGetValue(dedupeKey, out var idx))
             {
@@ -97,6 +127,9 @@ public static partial class AppInventory
                 EstimatedSize = r.EstimatedSizeKb is > 0 ? r.EstimatedSizeKb.Value * 1024L : null,
                 UninstallKind = kind,
                 UninstallNote = note,
+                KeyName = r.KeyName,
+                ProductCode = productCode,
+                UninstallCommand = r.UninstallString!.Trim(),
             });
         }
         foreach (var p in packages)
@@ -115,6 +148,8 @@ public static partial class AppInventory
                 UninstallKind = p.NonRemovable ? UninstallKind.none : UninstallKind.msixPackage,
                 UninstallNote = p.IsSystemSigned ? "Windows 구성 요소(시스템 서명)라 제거할 수 없음"
                     : p.InUninstallBlocklist ? "Windows가 제거를 막은 앱(제거 차단 목록)" : null,
+                PackageFullName = p.FullName,
+                PackageFamilyName = p.FamilyName,
             });
         }
         apps.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase));
@@ -149,13 +184,13 @@ public static partial class AppInventory
         return (UninstallKind.executable, null);
     }
 
-    private static List<UninstallRecord> ReadUninstallKeys(RegistryHive hive, RegistryView view, AppSource source, List<string> errors)
+    private static List<UninstallRecord> ReadUninstallKeys(RegistryLocation location, AppSource source, List<string> errors)
     {
         var list = new List<UninstallRecord>();
         try
         {
-            using var baseKey = RegistryKey.OpenBaseKey(hive, view);
-            using var key = baseKey.OpenSubKey(UninstallKey);
+            using var baseKey = RegistryKey.OpenBaseKey(location.Hive, RegistryView.Registry64);
+            using var key = baseKey.OpenSubKey(location.SubKey);
             if (key is null) return list;
             foreach (var name in key.GetSubKeyNames())
             {
@@ -163,22 +198,7 @@ public static partial class AppInventory
                 {
                     using var k = key.OpenSubKey(name);
                     if (k is null) continue;
-                    list.Add(new UninstallRecord
-                    {
-                        Source = source,
-                        KeyName = name,
-                        DisplayName = k.GetValue("DisplayName") as string,
-                        DisplayVersion = k.GetValue("DisplayVersion") as string,
-                        Publisher = k.GetValue("Publisher") as string,
-                        InstallLocation = k.GetValue("InstallLocation") as string,
-                        UninstallString = k.GetValue("UninstallString") as string,
-                        QuietUninstallString = k.GetValue("QuietUninstallString") as string,
-                        SystemComponent = k.GetValue("SystemComponent") is int sc ? sc : 0,
-                        ParentKeyName = k.GetValue("ParentKeyName") as string,
-                        ReleaseType = k.GetValue("ReleaseType") as string,
-                        EstimatedSizeKb = k.GetValue("EstimatedSize") is int es ? es : null,
-                        WindowsInstaller = k.GetValue("WindowsInstaller") is int wi ? wi : 0,
-                    });
+                    list.Add(ToRecord(k, source, name));
                 }
                 catch (Exception e) when (e is System.Security.SecurityException or UnauthorizedAccessException or IOException)
                 {
@@ -192,6 +212,44 @@ public static partial class AppInventory
         }
         return list;
     }
+
+    private static UninstallRecord ToRecord(RegistryKey k, AppSource source, string name) => new()
+    {
+        Source = source,
+        KeyName = name,
+        DisplayName = k.GetValue("DisplayName") as string,
+        DisplayVersion = k.GetValue("DisplayVersion") as string,
+        Publisher = k.GetValue("Publisher") as string,
+        InstallLocation = k.GetValue("InstallLocation") as string,
+        UninstallString = k.GetValue("UninstallString") as string,
+        QuietUninstallString = k.GetValue("QuietUninstallString") as string,
+        SystemComponent = k.GetValue("SystemComponent") is int sc ? sc : 0,
+        ParentKeyName = k.GetValue("ParentKeyName") as string,
+        ReleaseType = k.GetValue("ReleaseType") as string,
+        EstimatedSizeKb = k.GetValue("EstimatedSize") is int es ? es : null,
+        WindowsInstaller = k.GetValue("WindowsInstaller") is int wi ? wi : 0,
+    };
+
+    /// <summary>제품 코드: 키 이름이 <c>{GUID}</c>이면 그것, 아니면 msiexec 명령의 <c>/X{GUID}</c> · <c>/I{GUID}</c>. 없으면 null.</summary>
+    public static string? ProductCodeOf(string? keyName, string? uninstallString)
+    {
+        if (keyName is not null && TryGuid(keyName, out var g)) return g;
+        if (uninstallString is null) return null;
+        var m = ProductCodePattern().Match(uninstallString);
+        return m.Success && TryGuid(m.Groups[1].Value, out var g2) ? g2 : null;
+    }
+
+    private static bool TryGuid(string s, out string normalized)
+    {
+        s = s.Trim();
+        normalized = "";
+        if (s.Length != 38 || s[0] != '{' || s[^1] != '}' || !Guid.TryParseExact(s, "B", out var g)) return false;
+        normalized = g.ToString("B").ToUpperInvariant();
+        return true;
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"(\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\})")]
+    private static partial System.Text.RegularExpressions.Regex ProductCodePattern();
 
     internal static List<PackageRecord> ReadPackages(List<string> errors)
     {

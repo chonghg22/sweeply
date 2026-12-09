@@ -1,8 +1,8 @@
 # sweeply-windows
 
-Sweeply의 Windows 버전. 엔진 + 읽기 전용 CLI + 안전 시험 + CI, 그리고 **2단계 앱(WPF): 스마트 스캔 · 큰 파일 찾기 · 설정**. 앱 제거 · AI 연결 페이지는 자리만 있다.
+Sweeply의 Windows 1차 미리보기. 스마트 스캔, 큰 파일 찾기, 사용자 범위 앱 제거 및 남은 흔적 정리, AI 연결을 제공한다.
 
-- 스택: C# / .NET 10(LTS). 화면은 나중에 WPF, MCP 도우미는 NativeAOT 콘솔로 붙인다.
+- 스택: C# / .NET 10(LTS). 앱은 WPF, MCP 서버는 NativeAOT를 사용한다.
 - 설계 근거: 계획 보고서 "Sweeply Windows 버전 — 현황 진단과 계획"(2.2 정리 대상, 2.4 앱 목록, 3장 안전 규칙, 3.5 시험 계획).
 - 맥 엔진(`sweeply-core`)과 코드를 나누지 않는다. 나누는 것은 약속(등급 · 분류 · 안전 규칙 · 시험 시나리오)이다.
 - 약속 중 JSON으로 뽑아 둔 것(MCP 도구 스키마 · 등급 · 분류 문구 · 시간 한도)은 [`shared/contract/`](../shared/contract/README.md)에 있다. 맥 시험(`ContractTests`)이 Swift 정의와, Windows 시험(`McpContractTests`)이 C# 정의와 비교한다.
@@ -19,12 +19,19 @@ sweeply-windows/
     Safety/PathGuard.cs     핸들 기반 경로 검사
     Cleaning/Cleaner*.cs    지우기 · 휴지통 이동이 있는 유일한 곳
     Scanning/               JunkScanner · LargeFileScanner · AppInventory · FileWalker · UserLocations
+    Uninstalling/           앱 제거: Uninstaller(공식 제거 실행) · ProcessLauncher(프로세스 실행은 여기만) · LeftoverScanner · RegistryRules(허용 목록)
+    Elevation/              UAC 도우미와의 약속: 파이프(관리자 · SYSTEM만) · 요청(항목 ID만) · 도우미 쪽 검증(ElevatedService)
   src/Sweeply.Scan/         sweeply-scan.exe (읽기 전용 CLI)
   src/Sweeply.App/          Sweeply.exe (WPF, .NET 10 Fluent 테마, 자체 포함 단일 exe)
     Shell/Pages.cs          왼쪽 탐색 페이지 등록부(한 줄 = 한 페이지)
     Services/Engine.cs      화면 → Sweeply.Core 입구(CoreEngine). Cleaner를 아는 유일한 앱 파일
     ViewModels/             WPF 없이 시험하는 뷰모델(스마트 스캔 · 큰 파일 · 설정)
     Views/                  코드로 짠 화면(초안 ui-draft-v1과 같은 모양)
+  src/Sweeply.Elevate/      다음 버전 관리자 도우미 소스(기본 솔루션과 패키지 대상에서 제외)
+  src/Sweeply.Ui.Uninstall/ 앱 제거 화면(WPF UserControl + 뷰모델). 앱 본체가 참조해 탐색 항목에 넣는다
+  tests/Sweeply.FakeUninstaller/ 가짜 제거 프로그램(시험 키 · 임시 폴더만 다룸)
+  tests/Sweeply.Ui.Preview/ 앱 제거 화면 미리보기 · PrintWindow 캡처(가짜 앱으로 실제 엔진을 돌림)
+  tests/TestKit/FakeApp.cs  가짜 앱 Lumen Notes(임시 폴더 + HKCU\Software\SweeplyTests 시험 키)
   tests/Sweeply.Core.Tests/ xUnit v3
   tests/Sweeply.App.Tests/  뷰모델 단위 시험 + 가짜 프로필 종단 시험 + WPF 연기 시험
   tools/Sweeply.Screens/    화면 캡처 도구(솔루션 밖): real = 이 PC 읽기 전용 스캔(정리 거부 엔진), demo = 가짜 엔진
@@ -66,6 +73,7 @@ MSIX 앱 목록: 프레임워크 · 리소스 패키지는 목록에서 빼고, 
 sweeply-scan junk  [--json]
 sweeply-scan large [--json] [--min-mb 100] [--root <프로필 안 폴더>] [--limit 50]
 sweeply-scan apps  [--json] [--no-msix]
+sweeply-scan leftovers --app <앱 이름 또는 ID> [--json]   # 남은 흔적 찾기만(설치된 앱이면 "아직 설치됨" 미리보기)
 ```
 
 무엇도 지우거나 옮기지 않는다. CLI 소스 · 어셈블리가 `Cleaner`를 참조하지 않는지 시험이 확인한다. 파일 내용을 읽는 것은 브라우저 `Local State`(프로필 목록) 하나뿐이고, 나머지는 디렉터리 열거 정보(크기 · 속성 · 시각)만 쓴다.
@@ -87,13 +95,51 @@ sweeply-scan apps  [--json] [--no-msix]
 | 휴지통(사용자 파일) | `IFileOperation`(STA, `[GeneratedComInterface]` 소스 생성 COM — NativeAOT 호환). **검사한 그 객체를 옮긴다**: 부모 폴더를 공유 삭제 없이 열어 고정(부모 · 조상 이름 바꾸기 · 정션 바꿔치기 불가) → 이동 직전 경로를 새로 열어 (볼륨 일련번호, 파일 ID)가 검사 때와 같은지, 검사한 핸들의 최종 경로가 그대로인지 확인(셸 항목을 만든 뒤 한 번 더) → 옮긴 뒤 검사한 핸들이 `$Recycle.Bin` 안을 가리키는지로 판정. 조용한 영구 삭제 3중 대응: ① 고정 드라이브 + `SHQueryRecycleBin` 성공 + 그룹 정책(`Policies\Explorer\NoRecycleFiles` · `RecycleBinSize`, HKCU · HKLM) · 예전 전역 설정 · 볼륨 설정(NukeOnDelete · MaxCapacity)상 휴지통이 받아 줄 때만(설정이 없으면 드라이브의 5%로 낮게 추정, 볼륨을 모르면 옮기지 않음) — 아니면 건너뛰고 이유를 보고 ② `FOFX_RECYCLEONDELETE` + `FOF_WANTNUKEWARNING` ③ 휴지통에 안 갔으면 결과에 "영구 삭제됨"으로 적음 |
 | 실패는 건너뜀 | 공유 위반 → "사용 중", 접근 거부 → "권한 없음", 못 읽는 폴더 → 스캔 결과 `unreadable` |
 
+## 1차 미리보기 설치
+
+Windows x64에서 ZIP을 만들거나 설치할 때는 일반 사용자 PowerShell을 사용한다.
+
+```powershell
+.\tools\local-preview\build-zip.ps1 -OutputDirectory .\out\preview
+$zip = '.\out\preview\Sweeply-windows-x64-preview.zip'
+$sha = (Get-Content ($zip + '.sha256')).Split(' ')[0]
+.\out\preview\install.ps1 -Archive $zip -Sha256 $sha
+```
+
+패키지는 Sweeply.exe와 NativeAOT sweeply-mcp.exe를 `%LOCALAPPDATA%\Programs\Sweeply`에 나란히 둔다. 시작 메뉴 바로가기와 제거 정보는 현재 사용자에게 등록한다. Windows 설정 › 앱 › 설치된 앱에서 Sweeply를 제거하거나 설치 디렉터리의 install.ps1에 -Uninstall을 전달할 수 있다.
+
+대소문자를 구분하거나 해당 속성을 확인할 수 없는 폴더는 1차 미리보기의 정리 대상에서 제외한다. 경로 검증에서 핸들로 속성을 조회한다. 대소문자 구분이 꺼진 로컬 NTFS의 일반 파일과 폴더는 기존 허용 루트, 파일 ID, 클라우드 및 링크 규칙을 적용한다.
+
+## 앱 제거(사용자 범위, Revo 방식)
+
+흐름: 공식 제거 프로그램 실행 → 끝날 때까지 대기 → 앱이 정말 사라졌는지 확인 → 남은 흔적 찾기 → 고르기 → 정리 전 확인 창 → 정리 → .reg로 되돌리기 안내.
+
+| 단계 | 구현 |
+| --- | --- |
+| 앱 목록 | `AppInventory`(HKLM 64 · 32 · HKCU Uninstall 키 + MSIX). 키 이름 · 제품 코드 · 제거 명령 · 패키지 이름을 함께 읽는다 |
+| 공식 제거 | 사용자 범위 Win32 제거 프로그램은 레지스트리의 명령을 다시 읽은 뒤 셸 없이 실행한다. Windows Installer, 컴퓨터 전체 설치, 관리자 권한이 필요한 실행 파일은 설정 › 앱 › 설치된 앱으로 안내한다. Store 앱은 현재 사용자 계정에서 Windows에 제거를 맡긴다. |
+| 사라졌는지 | Uninstall 키가 없거나, 키만 남고 제거 프로그램 파일이 없거나 MSI 제품이 등록돼 있지 않으면 "제거됨". 아니면 남은 흔적을 **정리하지 않는다**(찾기 미리보기만) |
+| 남은 흔적 | 앱 이름(버전 · 아키텍처 꼬리 뗌) · 게시자(회사 꼬리 뗌) · 설치 경로 · 제품 코드로 찾는다. 파일: `%APPDATA%` · `%LOCALAPPDATA%` · `LocalLow` · `%LOCALAPPDATA%\Programs`의 `<앱>` · `<게시자>\<앱>`, `%TEMP%`(제품 코드 · 앱 이름), 시작 메뉴 · 바탕 화면 바로가기(이름 또는 `.lnk` 대상이 원래 설치 폴더 — `.lnk`를 직접 파싱), 원래 설치 폴더(앱 이름과 맞는 정해진 꼴일 때만), 스토어 앱 데이터. 레지스트리: `Software\<게시자>\<앱>` · `Software\<앱>`, 남은 Uninstall 키, 실행 명령이 원래 설치 폴더인 `Classes\<프로토콜>` |
+| 확신도 | 정확히 일치(기본 선택) · 이름만 비슷(기본 해제) · 함께 쓰는 곳(같은 게시자 폴더 · 키, 다른 앱 설치 폴더를 품은 곳 — 기본 해제 + 경고). 다른 설치된 앱 이름과 같은 곳은 아예 뺀다. |
+| 레지스트리 허용 목록 | `RegistryRules`: Software 뿌리 기준 `<게시자 또는 앱>[\<앱>]`(두 단계까지), `Microsoft\Windows\CurrentVersion\Uninstall\<키>`, (HKLM) `WOW6432Node\…` 같은 꼴, (HKCU) `Classes\<ProgID>` 한 단계만. `Microsoft` · `Windows` · `Classes` · `Policies` · `WOW6432Node` 등 시스템 · 공용 키, 확장자 연결, `CLSID` 등은 거부. Software 뿌리 밖(`SYSTEM` 등)은 분류조차 안 된다 |
+| 정리 | `Cleaner.CleanLeftovers`: 결과 객체를 믿지 않고 **같은 앱으로 다시 찾아** 같은 ID로 있는 항목만. 파일 · 폴더 · 바로가기는 PathGuard 검사 후 휴지통으로(폴더째 — 같은 볼륨 이름 바꾸기라 안의 정션은 링크째 옮겨짐, 클라우드 파일 · 못 읽는 곳이 있으면 건너뜀). 레지스트리는 링크(`REG_LINK`)를 따라가지 않고 읽어 `.reg`(UTF-16, `reg import`로 되돌림)로 백업 → 다시 읽어 확인 → 지우기 직전 내용이 백업과 같을 때만 검사한 핸들로(`NtDeleteKey`) 아래부터 지운다. 백업 실패 → 지우지 않음. 백업 위치 `%LOCALAPPDATA%\Sweeply\백업\레지스트리` |
+| 관리자 항목 | 다음 버전 지원. 첫 미리보기는 사용자 영역만 찾고 정리한다. |
+
+### 관리자 권한 경계
+
+앱과 MCP는 asInvoker로 실행한다. 사용자 범위 설치 스크립트는 관리자 토큰을 거부한다. 이 미리보기에는 관리자 도우미 또는 승격 호출 경로가 없다.
+
+### 시험
+
+`UninstallTests.cs` · `UninstallViewModelTests.cs`: 임시 폴더와 `HKCU\Software\SweeplyTests\<id>`로 가짜 앱을 설치하고 제거 프로그램의 실행·취소, 남은 흔적과 기본 선택, 확인 후 휴지통 이동, `reg import` 복원을 확인한다. 같은 이름의 다른 버전과 설치 형식, 넓은 설치 경로, 백업 실패, 레지스트리 링크도 검사한다.
+
 ## 정리 대상(1단계에서 스캔하는 것)
 
 보고서 2.2를 따른다. 사용자 임시 파일(마지막 수정 7일 넘은 것만, 안쪽 최근 수정까지 봄), 브라우저 캐시(Chrome · Edge · Whale · Brave · Vivaldi — 프로필은 `Local State`에서, Firefox `cache2`), 앱 캐시(알려진 Electron 앱 허용 목록), INetCache, 썸네일(`thumbcache_*.db`만), 셰이더, 사용자 크래시 덤프, 개발 캐시(npm · Yarn · pip · uv · Gradle · NuGet · Cargo · Go · Playwright · `~\.cache` 도구 허용 목록; 환경변수로 옮긴 위치와 pnpm 저장소는 안내만), 휴지통 용량(`SHQueryRecycleBin`, 1단계는 용량만), 관리자 항목(안내만), Docker · WSL 디스크(안내만).
 
 ## 앱(2단계)
 
-- 탐색: 스마트 스캔 · 큰 파일 찾기 · 앱 제거(자리) · AI 연결(자리) · 설정. 글꼴은 Segoe UI Variable Text → Segoe UI → Malgun Gothic, 테마는 Windows 설정을 따른다(`--theme light|dark`로 바꿀 수 있음).
+- 탐색: 스마트 스캔 · 큰 파일 찾기 · 앱 제거 · AI 연결 · 설정. 글꼴은 Segoe UI Variable Text → Segoe UI → Malgun Gothic, 테마는 Windows 설정을 따른다(`--theme light|dark`로 바꿀 수 있음).
 - **페이지 끼우기**: `src/Sweeply.App/Shell/Pages.cs`의 목록에서 그 페이지 줄의 `Create`만 바꾼다. 예: `new("apps", "\uE71D", "앱 제거", s => new AppsPage(s))`. 페이지는 `UserControl` 하나이고, `AppServices`(엔진 · 확인 창 · 링크 열기 · 설정)를 받는다. 처음 열 때 한 번 만들고 앱이 끝날 때까지 다시 쓴다. 선택: `Badge`(탐색 오른쪽 글자, `INavBadge`), `OnShown`(보일 때마다). 확인 창은 `MainWindow.ShowDialogAsync(close => 내용)`으로 같은 ContentDialog 모양을 쓴다.
 - 스마트 스캔: 분류 스위치는 '주의' 항목까지 켠다(확인 창에서 경고). '안내만'은 고를 수 없고, 시스템 항목에는 설정 › 저장소 열기 단추가 있다. 휴지통 항목은 셸의 휴지통 비우기(`SHEmptyRecycleBinW`, `Cleaner.RecycleBin.cs`, STA 스레드)로만 비우며 확인 창에 '휴지통 비우기 · 영구'로 따로 보인다. 항목 이름 · 설명에도 '영구 삭제 — 되돌릴 수 없음'이 들어 있다(AI 요청 확인 창이 그대로 보여 준다). **비우기 직전에 휴지통 크기 · 개수를 다시 재서 스캔(= 확인 창) 때와 다르면 비우지 않고** '휴지통 내용이 바뀌어 건너뜀'으로 보고한다. 휴지통은 정크를 다 지운 뒤 맨 끝에 드라이브 하나씩 비우고 그때마다 '멈추기'를 본다. 대상 드라이브는 고정 드라이브 중 `subst`가 아닌 것이다(USB로 붙인 외장 디스크가 '고정'으로 보이는 경우는 그대로 포함 — 그 드라이브의 현재 사용자 휴지통만 비운다). 앱에서 큰 파일을 휴지통으로 옮기면 스마트 스캔의 휴지통 항목은 다시 스캔할 때까지 고를 수 없다.
 - 큰 파일: 프로필 안만(AppData · 숨김 · 정션 · OneDrive · 동기화 폴더 · 다른 드라이브 제외), 100 MB 이상을 한 번 스캔하고 기준 크기(기본 500 MB)는 화면에서 거른다. 폴더 바꾸기는 두지 않았다(임의 경로를 받지 않음). 고른 파일은 확인 창 → 휴지통.
@@ -112,7 +158,7 @@ sweeply-mcp --version
 - 도구 8개(`get_disk_status` · `scan_junk` · `find_large_files` · `list_apps` · `get_app_removal_plan` · `clean_junk` · `move_files_to_trash` · `uninstall_app`)는 맥과 같은 이름 · 인자 · 출력 모양 · 주석이다(`shared/contract/mcp.json`). 설명과 `instructions`는 `shared/contract/platforms/windows.json`. `scan_junk`의 `category`는 Windows 분류(`junk-categories.json`에서 `windows`가 붙은 것).
 - 읽기 도구는 `Sweeply.Core` 스캐너(`JunkScanner` · `LargeFileScanner` · `AppInventory`)를 쓴다. `find_large_files`의 `folder`는 프로필 안만(`~\Downloads` · `%USERPROFILE%\Videos` · `Downloads`).
 - 지우는 도구는 맥과 같다: 이 프로세스의 스캔 ID + 항목 ID만 받는다(경로 · 다른 스캔의 ID 거부) → 미리보기와 일회용 토큰(5분, 선택에 묶임) → **확인 창** → `Cleaner`(PathGuard). 취소 · 시간 초과 뒤 10초는 재요청 거부. 정크는 바로 삭제, 큰 파일은 휴지통.
-- `uninstall_app`은 앱 제거 엔진이 들어올 때까지 **늘 거부**한다(토큰도 확인 창도 없음). `get_app_removal_plan`은 읽기 전용으로 제거 방식만 알려 준다.
+- `uninstall_app`은 이 미리보기에서 앱을 실행하거나 제거하지 않고 거부를 반환한다. `get_app_removal_plan`은 읽기 전용으로 제거 방식만 알려 준다.
 - NativeAOT: CI가 `dotnet publish src/Sweeply.Mcp -c Release -r win-x64`로 게시하고 `--check`와 stdio 연기 시험을 돌린 뒤 `sweeply-mcp-win-x64` 아티팩트로 올린다.
 
 ### AI 요청 확인 창

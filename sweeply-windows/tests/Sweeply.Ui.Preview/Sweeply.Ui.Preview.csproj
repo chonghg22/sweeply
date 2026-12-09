@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    앱 제거 화면 미리보기 · 캡처(시험 도구). 가짜 앱(임시 폴더 + HKCU\Software\SweeplyTests 시험 키 + 가짜 제거 프로그램)으로
+    실제 엔진(Uninstaller · LeftoverScanner · Cleaner)을 돌린다. 실제 앱은 목록에만 보이고 제거하지 않는다.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>Sweeply.Ui.Preview</RootNamespace>
+    <AssemblyName>Sweeply.Ui.Preview</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- WPF Fluent ThemeMode는 아직 실험 API -->
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Sweeply.Ui.Uninstall\Sweeply.Ui.Uninstall.csproj" />
+    <ProjectReference Include="..\Sweeply.FakeUninstaller\Sweeply.FakeUninstaller.csproj" ReferenceOutputAssembly="false" />
+    <Compile Include="..\TestKit\FakeApp.cs" Link="TestKit\FakeApp.cs" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,6 @@
+# sweeply-windows 분석기 설정
+# 금지 API(RS0030) 예외는 이 파일에서만, 정확히 아래 한 파일에만 둔다. 저장소 시험(SafetyRulesTests)이 이것을 확인한다.
+
+[src/Sweeply.Core/Uninstalling/AppRemover.Msix.cs]
+# 스토어 앱 현재 사용자 제거(PackageManager.RemovePackageAsync)는 이 파일에서만 부른다
+dotnet_diagnostic.RS0030.severity = none

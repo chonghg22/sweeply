@@ -60,6 +60,7 @@ internal enum GuardAccess
 /// <item>조상 폴더(입력 경로와 최종 경로 양쪽)에 reparse point가 하나라도 있으면 거부. 항목 자체가 reparse point이면 링크로 다룬다(따라가지 않음).</item>
 /// <item>허용 루트도 매번 같은 방식으로 확인하고, 루트나 그 조상이 reparse point이면 그 루트를 쓰지 않는다.</item>
 /// <item>루트 안인지는 최종 경로의 대소문자 무시 비교 + 그 자리 폴더의 (볼륨 일련번호, 파일 ID)가 루트와 같은지로 본다. 다른 볼륨 · 고정 드라이브 아님은 거부.</item>
+/// <item>대소문자 구분을 사용하거나 그 상태를 확인할 수 없는 폴더의 경로는 거부한다.</item>
 /// <item>OneDrive 루트 아래, 클라우드 placeholder · 오프라인 속성 파일은 열지 않고 거부한다.</item>
 /// <item>보호 폴더(드라이브 루트, 프로필, AppData, 알려진 폴더, 허용 루트 자체 …)는 거부, Windows 폴더 · System Volume Information · $Recycle.Bin 아래는 무조건 거부.</item>
 /// </list>
@@ -316,6 +317,16 @@ public sealed class PathGuard
 
             GuardedKind kind = (tag.FileAttributes & Win32.FILE_ATTRIBUTE_REPARSE_POINT) != 0 ? GuardedKind.ReparsePoint
                 : (tag.FileAttributes & Win32.FILE_ATTRIBUTE_DIRECTORY) != 0 ? GuardedKind.Directory : GuardedKind.File;
+            rejection = rootHint is null
+                ? CheckAncestorCaseSensitivity(final)
+                : DirectoryCaseRejection(Win32.DirectoryCaseFlags(rootHint.Handle));
+            if (rejection != PathRejection.None) return null;
+            if (kind == GuardedKind.Directory)
+            {
+                rejection = DirectoryCaseRejection(Win32.DirectoryCaseFlags(h));
+                if (rejection != PathRejection.None) return null;
+            }
+
             keep = true;
             rejection = PathRejection.None;
             return new GuardedItem(h, final, kind, tag.FileAttributes, tag.ReparseTag, id.VolumeSerialNumber, id.FileId, root.Path, roots);
@@ -338,6 +349,31 @@ public sealed class PathGuard
         }
         return PathRejection.None;
     }
+
+    private static PathRejection CheckAncestorCaseSensitivity(string final)
+    {
+        foreach (var ancestor in PathSyntax.Ancestors(final).Prepend(PathSyntax.DriveRoot(final)))
+        {
+            using var directory = Win32.OpenNoFollow(PathSyntax.ToExtended(ancestor), Win32.FILE_READ_ATTRIBUTES,
+                Win32.FILE_SHARE_READ | Win32.FILE_SHARE_WRITE | Win32.FILE_SHARE_DELETE, out _);
+            if (directory.IsInvalid || !Win32.TryGetAttributeTag(directory, out var tag))
+                return PathRejection.Unverifiable;
+            if ((tag.FileAttributes & Win32.FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+                return PathRejection.AncestorReparsePoint;
+            if ((tag.FileAttributes & Win32.FILE_ATTRIBUTE_DIRECTORY) == 0)
+                return PathRejection.Unverifiable;
+            var rejection = DirectoryCaseRejection(Win32.DirectoryCaseFlags(directory));
+            if (rejection != PathRejection.None) return rejection;
+        }
+        return PathRejection.None;
+    }
+
+    internal static PathRejection DirectoryCaseRejection(uint? flags) => flags switch
+    {
+        0 => PathRejection.None,
+        null => PathRejection.Unverifiable,
+        _ => PathRejection.CaseSensitiveDirectory,
+    };
 
     private bool IsSystemArea(string normalized)
     {

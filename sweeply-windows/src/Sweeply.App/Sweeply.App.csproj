@@ -22,5 +22,14 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Sweeply.Core\Sweeply.Core.csproj" />
+    <ProjectReference Include="..\Sweeply.Connect.Wpf\Sweeply.Connect.Wpf.csproj" />
+    <ProjectReference Include="..\Sweeply.Ui.Uninstall\Sweeply.Ui.Uninstall.csproj" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(SweeplyPreviewFixture)' == 'true'">
+    <DefineConstants>$(DefineConstants);SWEEPLY_PREVIEW_FIXTURE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(SweeplyPreviewFixture)' == 'true'">
+    <ProjectReference Include="..\..\tests\Sweeply.App.InstalledFixture\Sweeply.App.InstalledFixture.csproj" />
+    <Compile Include="..\..\tests\Sweeply.App.InstalledFixture\InstalledPreview.cs" Link="InstalledPreview.cs" />
   </ItemGroup>
 </Project>

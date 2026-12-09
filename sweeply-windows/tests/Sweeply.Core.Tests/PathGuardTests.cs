@@ -254,22 +254,22 @@ public class PathGuardTests
         Assert.False(Native.Win32.IsCloudOrOffline(0x400, 0xA0000003)); // 정션
     }
 
+    [Theory]
+    [InlineData(0u, PathRejection.None)]
+    [InlineData(1u, PathRejection.CaseSensitiveDirectory)]
+    [InlineData(null, PathRejection.Unverifiable)]
+    public void DirectoryCasePolicyRequiresConfirmedCaseInsensitiveDirectory(uint? flags, PathRejection expected) =>
+        Assert.Equal(expected, PathGuard.DirectoryCaseRejection(flags));
+
     [Fact]
-    public void CaseSensitiveFolderTrapIsCaughtByFileId()
+    public void OrdinaryDirectoryCaseFlagsAreReadableByHandle()
     {
         using var fp = new FakeProfile();
-        var parent = fp.Local("cs");
-        Directory.CreateDirectory(parent);
-        var (code, output) = Links.Run("fsutil.exe", "file", "setCaseSensitiveInfo", parent, "enable");
-        if (code != 0) Assert.Skip($"대소문자 구분 폴더를 만들 수 없음(WSL 기능 · 권한 필요): {output.Trim()}");
-        var rootDir = Path.Combine(parent, "Cache");
-        var other = Path.Combine(parent, "cache");
-        Directory.CreateDirectory(rootDir);
-        Directory.CreateDirectory(other);
-        var victim = fp.Write(Path.Combine(other, "keep.bin"));
-        var r = GuardFor(fp, rootDir).Check(victim);
-        Assert.False(r.Ok);
-        Assert.Equal(PathRejection.IdentityMismatch, r.Rejection);
+        var path = fp.Area.Dir("ordinary-folder");
+        using var handle = Native.Win32.OpenNoFollow(PathSyntax.ToExtended(path), Native.Win32.FILE_READ_ATTRIBUTES,
+            Native.Win32.FILE_SHARE_READ | Native.Win32.FILE_SHARE_WRITE | Native.Win32.FILE_SHARE_DELETE, out int error);
+        Assert.False(handle.IsInvalid, $"Open returned {error}");
+        Assert.Equal(0u, Native.Win32.DirectoryCaseFlags(handle));
     }
 
     [Fact]
