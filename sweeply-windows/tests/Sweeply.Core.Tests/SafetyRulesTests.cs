@@ -34,11 +34,26 @@ public class SafetyRulesTests
     {
         var offenders = Sources("src")
             .Where(s => !Regex.IsMatch(s.Rel, @"^src[\\/]Sweeply\.Core[\\/]Cleaning[\\/]Cleaner[^\\/]*\.cs$"))
+            // 유일한 예외: AI 설정 파일의 원자적 쓰기(ReplaceFileW · MoveFileExW, 실패 때 자기 임시 파일만 DeleteFileW). 아래 시험이 범위를 고정한다.
+            .Where(s => !Regex.IsMatch(s.Rel, @"^src[\\/]Sweeply\.Connect[\\/]AtomicConfigWrite\.cs$"))
             .SelectMany(s => s.Text.Split('\n').Select((line, i) => (s.Rel, Line: i + 1, Text: line)))
             .Where(x => !x.Text.TrimStart().StartsWith("//") && !x.Text.TrimStart().StartsWith("///") && DeletingApis.IsMatch(x.Text))
             .Select(x => $"{x.Rel}:{x.Line}: {x.Text.Trim()}")
             .ToList();
         Assert.True(offenders.Count == 0, "Cleaner 밖에서 지우기 · 옮기기 API:\n" + string.Join('\n', offenders));
+    }
+
+    [Fact]
+    public void AtomicConfigWriteOnlyReplacesAndCleansItsOwnTempFile()
+    {
+        var (_, text) = Sources("src").Single(s => s.Rel.Replace('\\', '/') == "src/Sweeply.Connect/AtomicConfigWrite.cs");
+        var code = string.Join('\n', text.Split('\n').Where(l => !l.TrimStart().StartsWith("//")));
+        Assert.Equal(["DeleteFile", "MoveFileEx", "ReplaceFile"], DeletingApis.Matches(code).Select(m => m.Value).Distinct().Order().ToList());
+        // DeleteFile은 이 호출이 만든 임시 파일(*.sweeply-tmp-*)에만
+        var deletes = code.Split('\n').Where(l => l.Contains("DeleteFile(") && !l.Contains("static partial")).ToList();
+        var only = Assert.Single(deletes);
+        Assert.Contains("temp.Contains(TempMarker", only);
+        Assert.Contains("DeleteFile(temp)", only);
     }
 
     [Fact]

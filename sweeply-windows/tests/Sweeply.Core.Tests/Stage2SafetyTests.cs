@@ -117,7 +117,7 @@ public class RecycleSwapTests
         {
             Assert.NotNull(item);
             // 바꿔치기 없음: COM 생성 · 셸 항목 · DeleteItem(진행 싱크)까지 성공하고 확인을 통과한다
-            var ok = new ShellTrasher { DryRun = true }.MoveToRecycleBin(item!);
+            var ok = new ShellTrasher { DryRun = true, IsInteractiveSession = () => true }.MoveToRecycleBin(item!);
             Assert.Equal("시험: 셸 작업을 부르지 않음", ok.Reason);
         }
         using (var item = guard.Open(file, GuardAccess.ReadAttributes, out _))
@@ -125,6 +125,7 @@ public class RecycleSwapTests
             var swapped = new ShellTrasher
             {
                 DryRun = true,
+                IsInteractiveSession = () => true,
                 BeforeFinalVerify = i => { File.Delete(i.FinalPath); File.WriteAllText(i.FinalPath, "swapped-in"); },
             }.MoveToRecycleBin(item!);
             Assert.Equal(TrashOutcome.Failed, swapped.Outcome);
@@ -244,7 +245,7 @@ public class RecyclePolicyTests
         var ids = scan.Files.Select(f => f.Id).ToHashSet();
 
         var noRecycle = new ShellTrasher((hive, key, name) =>
-            hive == RegistryHive.CurrentUser && key == RecycleBinPolicy.PolicyKey && name == "NoRecycleFiles" ? 1 : null) { DryRun = true };
+            hive == RegistryHive.CurrentUser && key == RecycleBinPolicy.PolicyKey && name == "NoRecycleFiles" ? 1 : null) { DryRun = true, IsInteractiveSession = () => true };
         var r1 = new Cleaner(fp.Locations, noRecycle).MoveToRecycleBin(ids, scan);
         Assert.Equal(0, r1.ProcessedCount);
         Assert.Equal(2, r1.SkippedItems.Count);
@@ -253,7 +254,7 @@ public class RecyclePolicyTests
         // 볼륨 최대 크기 1MB: 큰 파일만 건너뛴다(작은 파일은 사전 확인을 통과 — 그러면 셸을 부르게 되므로 큰 파일만 고른다)
         var tiny = new ShellTrasher((hive, key, name) =>
             hive == RegistryHive.CurrentUser && key.StartsWith(RecycleBinPolicy.BitBucketKey + @"\Volume\", StringComparison.Ordinal)
-            && name == "MaxCapacity" ? 1 : null) { DryRun = true }; // 판정이 회귀해도 셸은 부르지 않는다
+            && name == "MaxCapacity" ? 1 : null) { DryRun = true, IsInteractiveSession = () => true }; // 판정이 회귀해도 셸은 부르지 않는다
         var bigId = scan.Files.Single(f => f.Path == big).Id;
         var r2 = new Cleaner(fp.Locations, tiny).MoveToRecycleBin(new HashSet<string> { bigId }, scan);
         Assert.Equal(0, r2.ProcessedCount);

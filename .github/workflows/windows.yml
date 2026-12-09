@@ -5,11 +5,13 @@ on:
     branches: [main]
     paths:
       - "sweeply-windows/**"
+      - "shared/contract/**"
       - "VERSION"
       - ".github/workflows/windows.yml"
   pull_request:
     paths:
       - "sweeply-windows/**"
+      - "shared/contract/**"
       - "VERSION"
       - ".github/workflows/windows.yml"
   workflow_dispatch:
@@ -117,6 +119,37 @@ jobs:
           & out/scan-aot/sweeply-scan.exe apps --json | Out-Null
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Write-Host "NativeAOT 게시 · 실행 통과"
+
+      - name: sweeply-mcp NativeAOT 게시 · 실행(확인 창 준비 + stdio 연기 시험)
+        run: |
+          dotnet publish src/Sweeply.Mcp -c Release -r win-x64 -o out/mcp-aot
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $exe = "out/mcp-aot/sweeply-mcp.exe"
+          # 공용 컨트롤 v6(TaskDialogIndirect)를 매니페스트로 쓰는지. 창은 띄우지 않는다.
+          & $exe --check
+          if ($LASTEXITCODE -ne 0) { Write-Error "AOT sweeply-mcp에서 TaskDialogIndirect를 쓸 수 없음(매니페스트)"; exit 1 }
+          $lines = @(
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"ci"}}}',
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}',
+            '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_disk_status","arguments":{}}}',
+            '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"scan_junk","arguments":{"limit":5}}}',
+            '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"uninstall_app","arguments":{"plan_id":"plan_x","item_ids":["a1@x"]}}}'
+          )
+          $out = $lines | & $exe
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $r = $out | ForEach-Object { $_ | ConvertFrom-Json }
+          if ($r[1].result.tools.Count -ne 8) { Write-Host $out; Write-Error "도구가 8개가 아님"; exit 1 }
+          if ($r[2].result.isError) { Write-Host $out; Write-Error "get_disk_status 실패"; exit 1 }
+          if (-not $r[3].result.structuredContent.scan_id) { Write-Host $out; Write-Error "scan_junk 실패"; exit 1 }
+          if (-not $r[4].result.isError) { Write-Host $out; Write-Error "uninstall_app이 거부되지 않음"; exit 1 }
+          Write-Host "sweeply-mcp NativeAOT 통과: $((Get-Item $exe).Length / 1MB) MB"
+
+      - name: sweeply-mcp 올리기(NativeAOT)
+        uses: actions/upload-artifact@v4
+        with:
+          name: sweeply-mcp-win-x64
+          path: sweeply-windows/out/mcp-aot/sweeply-mcp.exe
+          if-no-files-found: error
 
       - name: 시험 결과 올리기
         if: always()

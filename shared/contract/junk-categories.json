@@ -10,11 +10,60 @@
       ]
     },
     {
+      "id": "tempFiles",
+      "title": "사용자 임시 파일",
+      "description": "%TEMP%에서 마지막 수정이 7일 넘은 항목만. 사용 중인 파일은 건너뜁니다.",
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
       "id": "browserCaches",
       "title": "브라우저 캐시",
       "description": "웹 페이지 캐시만 지웁니다. 방문 기록 · 쿠키 · 로그인 정보는 그대로입니다.",
       "platforms": [
-        "macos"
+        "macos",
+        "windows"
+      ]
+    },
+    {
+      "id": "appCaches",
+      "title": "앱 캐시",
+      "description": "알려진 앱(VS Code · Discord · Slack 등)의 캐시 폴더만. 실행 중인 앱은 끈 뒤 정리하면 좋습니다.",
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
+      "id": "webCache",
+      "title": "웹 캐시(레거시)",
+      "description": "예전 Internet Explorer · WinINet 캐시입니다.",
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
+      "id": "thumbnailCache",
+      "title": "썸네일 캐시",
+      "description": "탐색기 미리보기 캐시입니다. 탐색기가 다시 만듭니다(아이콘 캐시는 건드리지 않음).",
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
+      "id": "shaderCache",
+      "title": "셰이더 캐시",
+      "description": "그래픽 셰이더 캐시입니다. 다음 게임 실행이 잠깐 느려질 수 있습니다.",
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
+      "id": "crashDumps",
+      "title": "크래시 덤프",
+      "description": "앱이 멈출 때 남긴 덤프 · 오류 보고입니다.",
+      "platforms": [
+        "windows"
       ]
     },
     {
@@ -22,7 +71,8 @@
       "title": "개발 도구 캐시",
       "description": "패키지 관리자와 빌드 도구의 캐시입니다. 일부는 다시 내려받아야 합니다.",
       "platforms": [
-        "macos"
+        "macos",
+        "windows"
       ]
     },
     {
@@ -55,6 +105,30 @@
       "description": "휴지통에 버린 파일입니다. 비우면 되돌릴 수 없습니다.",
       "platforms": [
         "macos"
+      ]
+    },
+    {
+      "id": "recycleBin",
+      "title": "휴지통",
+      "description": "휴지통에 버린 파일입니다. 비우면 되돌릴 수 없습니다. 셸의 휴지통 비우기로만 비웁니다.",
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
+      "id": "systemItems",
+      "title": "시스템 항목(관리자 필요)",
+      "description": "관리자 권한이 필요해 용량만 보여 줍니다. 설정 › 저장소에서 정리하세요.",
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
+      "id": "virtualDisks",
+      "title": "Docker · WSL 디스크",
+      "description": "용량만 보여 줍니다. 정리는 Docker · WSL에서 하세요.",
+      "platforms": [
+        "windows"
       ]
     },
     {

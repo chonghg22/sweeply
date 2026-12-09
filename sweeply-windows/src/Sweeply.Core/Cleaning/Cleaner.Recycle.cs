@@ -111,7 +111,10 @@ internal static class RecycleIdentity
 /// 셸 휴지통으로 옮긴다(IFileOperation, STA 스레드, NativeAOT 호환 COM 소스 생성). 조용한 영구 삭제 3중 대응:
 /// ① <see cref="CanRecycle"/>: 고정 로컬 드라이브이고 <c>SHQueryRecycleBin</c>이 되고, 그룹 정책 · 볼륨 설정상 휴지통이 꺼져 있지 않으며
 ///    파일이 휴지통 최대 크기보다 작을 때만(<see cref="RecycleBinPolicy"/>).
-/// ② <c>FOFX_RECYCLEONDELETE | FOF_ALLOWUNDO | FOF_WANTNUKEWARNING</c> — 영구 삭제가 될 상황이면 OS가 묻는다.
+/// ② <c>FOFX_RECYCLEONDELETE | FOF_ALLOWUNDO | FOF_WANTNUKEWARNING</c> + 셸 안 확인(<c>PreDeleteItem</c>)이 영구 삭제를 취소한다.
+/// ⓪ <b>비대화형 세션(서비스 · SSH · 끊긴 원격 · 잠금 화면, 판정 실패 포함)에서는 휴지통 이동을 아예 하지 않고 건너뛴다</b>
+///    (<see cref="NonInteractiveSkipReason"/>). 경고 창을 볼 사람이 없고, 경고를 끄면 셸의 <c>PreDeleteItem</c> 플래그 동작에 기대게 되기 때문이다.
+///    사전 판정(<see cref="CanRecycle"/>)과 셸 작업 직전(<c>PerformOperations</c> 바로 앞) 두 번 확인한다.
 /// ③ 옮긴 뒤 검사한 핸들이 <c>$Recycle.Bin</c> 안을 가리키는지, <c>PostDeleteItem</c>의 <c>psiNewlyCreated</c>가 있는지 본다 → 아니면 결과에 적는다.
 /// 셸에 넘기기 직전 <see cref="RecycleIdentity.Verify"/>로 검사한 그 객체인지 다시 확인한다.
 /// 긴 경로(259자 초과)는 셸이 다루지 못하므로 PathGuard 단계에서 이미 건너뛴다.
@@ -126,8 +129,21 @@ internal sealed partial class ShellTrasher : ITrasher
     private const uint FOF_WANTNUKEWARNING = 0x4000;
     private const uint FOFX_RECYCLEONDELETE = 0x00080000;
     private const uint FOFX_EARLYFAILURE = 0x00100000;
+    /// <summary>
+    /// 휴지통 이동 플래그(대화형 세션). 셸이 휴지통에 넣을 수 없을 때 OS가 묻는 영구 삭제 경고(<c>FOF_WANTNUKEWARNING</c>)를 켠다.
+    /// 그래도 그 경고에 기대지 않는다: 셸이 영구 삭제하려 하면 <see cref="Sink.PreDeleteItem"/>이 먼저 취소한다.
+    /// </summary>
     internal const uint OperationFlags = FOF_SILENT | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_NOCONFIRMMKDIR | FOF_ALLOWUNDO
                                          | FOF_WANTNUKEWARNING | FOFX_RECYCLEONDELETE | FOFX_EARLYFAILURE;
+
+    /// <summary>비대화형 세션이면 휴지통으로 옮기지 않고 이 이유로 건너뛴다(영구 삭제로 넘어갈 길을 열지 않는다).</summary>
+    internal const string NonInteractiveSkipReason = "화면이 있는 대화형 세션이 아니라 휴지통으로 옮기지 않음(영구 삭제 경고를 볼 사람이 없음)";
+
+    /// <summary>지금 대화형 세션인지(시험은 바꿔 끼운다). 판정에 실패하면 비대화형으로 본다.</summary>
+    internal Func<bool> IsInteractiveSession { get; init; } = () => InteractiveSession.UnavailableReason() is null;
+
+    /// <summary>마지막 이동에 쓴 플래그(시험용)</summary>
+    internal uint LastFlags { get; private set; }
 
     private const uint CLSCTX_INPROC_SERVER = 0x1;
     private const uint CLSCTX_LOCAL_SERVER = 0x4;
@@ -151,6 +167,7 @@ internal sealed partial class ShellTrasher : ITrasher
 
     public string? CanRecycle(string finalPath, long size)
     {
+        if (!SafeIsInteractive()) return NonInteractiveSkipReason;
         if (finalPath.Length > PathSyntax.MaxPathLength) return "경로가 너무 김(휴지통이 다루지 못함)";
         string root = PathSyntax.DriveRoot(finalPath);
         if (Win32.GetDriveType(root) != Win32.DRIVE_FIXED) return "고정 로컬 드라이브가 아니라 휴지통을 쓸 수 없음";
@@ -179,6 +196,8 @@ internal sealed partial class ShellTrasher : ITrasher
             int hr = CoCreateInstance(CLSID_FileOperation, 0, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER,
                 typeof(IFileOperation).GUID, out op);
             if (hr < 0 || op is null) return new(TrashOutcome.Failed, $"셸 파일 작업을 만들 수 없음(0x{hr:X8})");
+            if (!SafeIsInteractive()) return new(TrashOutcome.Failed, NonInteractiveSkipReason);
+            LastFlags = OperationFlags;
             hr = op.SetOperationFlags(OperationFlags);
             if (hr < 0) return new(TrashOutcome.Failed, HResultReason(hr));
             hr = SHCreateItemFromParsingName(item.FinalPath, 0, typeof(IShellItem).GUID, out shellItem);
@@ -193,6 +212,8 @@ internal sealed partial class ShellTrasher : ITrasher
             if (DryRun) return new(TrashOutcome.Failed, "시험: 셸 작업을 부르지 않음");
 
             BeforePerform?.Invoke(item);
+            // 셸 작업 바로 앞에서 한 번 더: 그사이 화면이 잠기거나 연결이 끊겼으면 옮기지 않는다
+            if (!SafeIsInteractive()) return new(TrashOutcome.Failed, NonInteractiveSkipReason);
             int perform = op.PerformOperations();
             bool aborted = op.GetAnyOperationsAborted(out bool ab) >= 0 && ab;
 
@@ -224,6 +245,12 @@ internal sealed partial class ShellTrasher : ITrasher
             ((object?)shellItem as ComObject)?.FinalRelease();
             ((object?)op as ComObject)?.FinalRelease();
         }
+    }
+
+    private bool SafeIsInteractive()
+    {
+        try { return IsInteractiveSession(); }
+        catch (Exception) { return false; }
     }
 
     /// <summary>Win32 facility(7)의 HRESULT만 Win32 오류로 풀어 쓴다(COPYENGINE_E_* 같은 다른 facility를 잘못 읽지 않게).</summary>

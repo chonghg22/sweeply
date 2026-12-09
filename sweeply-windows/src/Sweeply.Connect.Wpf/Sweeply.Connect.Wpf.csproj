@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    AI 연결 페이지(화면 5-ai-connect) — 앱 본체에 끼울 독립 UserControl. 색 · 글자는 WPF Fluent 테마 리소스만 쓴다(라이트 · 다크 자동).
+    앱 본체가 아직 main에 없어서 따로 둔다. 끼우는 법은 README의 "AI 연결 페이지 붙이기".
+  -->
+  <PropertyGroup>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>Sweeply.Connect.Wpf</RootNamespace>
+    <AssemblyName>Sweeply.Connect.Wpf</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Sweeply.Connect\Sweeply.Connect.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Sweeply.Mcp.Tests" />
+    <InternalsVisibleTo Include="Sweeply.UiShots" />
+  </ItemGroup>
+</Project>
