@@ -108,6 +108,19 @@ $sha = (Get-Content ($zip + '.sha256')).Split(' ')[0]
 
 패키지는 Sweeply.exe와 NativeAOT sweeply-mcp.exe를 `%LOCALAPPDATA%\Programs\Sweeply`에 나란히 둔다. 시작 메뉴 바로가기와 제거 정보는 현재 사용자에게 등록한다. Windows 설정 › 앱 › 설치된 앱에서 Sweeply를 제거하거나 설치 디렉터리의 install.ps1에 -Uninstall을 전달할 수 있다.
 
+### GitHub Release에서 받아 설치하기
+
+1. Release 페이지에서 `Sweeply-windows-x64-preview.zip`, `install.ps1`, `Sweeply-windows-x64-preview.zip.sha256` 세 파일을 같은 폴더에 받는다.
+2. 그 폴더에서 관리자가 아닌 일반 PowerShell을 열고 `.sha256` 파일 맨 앞의 64자리 값을 `-Sha256`에 넣어 실행한다. 실행 정책이 Restricted(Windows 기본)여도 이 명령은 이번 실행에만 정책을 풀어 준다.
+
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Archive .\Sweeply-windows-x64-preview.zip -Sha256 <.sha256 파일의 값>
+   ```
+
+3. 제거는 Windows 설정 › 앱 › 설치된 앱에서 Sweeply를 고르거나, 같은 명령에서 `-Archive`·`-Sha256` 대신 `-Uninstall`을 준다(`powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall`). 스크립트는 정해진 사용자 설치 위치만 제거한다.
+
+설치 스크립트는 ZIP 해시를 먼저 확인하고, 관리자 토큰이면 거부한다. 설치 위치에 놓은 install.ps1·Sweeply.exe·sweeply-mcp.exe에서는 인터넷에서 받은 표시(Zone.Identifier)를 지운다. 등록되는 제거 명령도 `-ExecutionPolicy Bypass`로 고정 경로의 install.ps1을 실행하므로 Restricted·RemoteSigned PC에서도 설정 앱의 제거가 동작한다. 1차 미리보기는 코드 서명이 없어 처음 실행할 때 SmartScreen 경고("Windows의 PC 보호")가 뜰 수 있다.
+
 대소문자를 구분하거나 해당 속성을 확인할 수 없는 폴더는 1차 미리보기의 정리 대상에서 제외한다. 경로 검증에서 핸들로 속성을 조회한다. 대소문자 구분이 꺼진 로컬 NTFS의 일반 파일과 폴더는 기존 허용 루트, 파일 ID, 클라우드 및 링크 규칙을 적용한다.
 
 ## 앱 제거(사용자 범위, Revo 방식)

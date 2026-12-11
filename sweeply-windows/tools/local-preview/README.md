@@ -16,7 +16,7 @@ $sha = (Get-Content ($zip + '.sha256')).Split(' ')[0]
 .\tools\local-preview\verify-install.ps1 -Archive $zip -Sha256 $sha -EvidenceDirectory (Join-Path $out 'evidence')
 ```
 
-검증 스크립트는 잘못된 해시가 설치 전에 거부되는지 확인한다. 이어 `install.ps1`로 두 실행 파일을 임시 사용자 영역에 설치하고 사용자 시작 메뉴 모형 바로가기 및 격리된 등록 키를 확인한다. 설치된 앱으로 가짜 제거·정리와 AI 연결·해제를 확인하고 설치된 MCP의 `--check`를 실행한 뒤 패키지 파일·바로가기·등록 키를 제거한다. 설치 위치는 `%TEMP%\sweeply-preview-install-<id>\LocalAppData\Programs\Sweeply`이고, 등록 키는 `HKCU\Software\SweeplyTests\<id>\Install`이다. 실제 시작 메뉴와 Windows 설정의 설치된 앱 목록은 검증과 분리되어 있다.
+검증 스크립트는 잘못된 해시가 설치 전에 거부되는지 확인한다. 이어 `install.ps1`로 두 실행 파일을 임시 사용자 영역에 설치하고 사용자 시작 메뉴 모형 바로가기 및 격리된 등록 키를 확인한다. 설치된 앱으로 가짜 제거·정리와 AI 연결·해제를 확인하고 설치된 MCP의 `--check`를 실행한 뒤 패키지 파일·바로가기·등록 키를 제거한다. 설치는 브라우저로 받은 것처럼 Zone.Identifier(MOTW)를 붙인 install.ps1·ZIP 사본으로 하고, 설치 위치의 install.ps1·두 실행 파일에 그 표시가 남지 않았는지 본다. 제거는 등록된 UninstallString을 `PSExecutionPolicyPreference`를 지운 새 프로세스로 실행하되, 그동안 Windows PowerShell의 CurrentUser 실행 정책을 잠시 Restricted로 바꾸었다가(끝나면 원래 값으로 되돌림) `-ExecutionPolicy Bypass` 없는 예전 명령은 막히고 등록된 명령은 제거에 성공하는지 확인한다. 그룹 정책이 실행 정책을 정해 두었으면 이 검증은 시작하지 않는다. 설치 위치는 `%TEMP%\sweeply-preview-install-<id>\LocalAppData\Programs\Sweeply`이고, 등록 키는 `HKCU\Software\SweeplyTests\<id>\Install`이다. 실제 시작 메뉴와 Windows 설정의 설치된 앱 목록은 검증과 분리되어 있다.
 
 ## 실제 MCP 확인 창
 

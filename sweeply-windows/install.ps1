@@ -140,6 +140,12 @@ try {
     } finally { $zip.Dispose() }
 
     [IO.File]::Copy($PSCommandPath, $installedScript, $false)
+    # A downloaded install.ps1 carries the Mark of the Web, and File.Copy keeps it.
+    # Clear it only on the files this run just placed in the installation folder.
+    foreach ($placed in @($installedScript) + @($names | ForEach-Object { Join-Path $program $_ })) {
+        Assert-PlainPath $placed
+        Unblock-File -LiteralPath $placed
+    }
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut($stagedLink)
     $shortcut.TargetPath = $app
@@ -150,7 +156,7 @@ try {
     $linked = $true
 
     $powershell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
-    $uninstallCommand = '"{0}" -NoProfile -File "{1}" -Uninstall' -f $powershell, $installedScript
+    $uninstallCommand = '"{0}" -NoProfile -ExecutionPolicy Bypass -File "{1}" -Uninstall' -f $powershell, $installedScript
     if ($fixture) { $uninstallCommand += " -PreviewId $id" }
     if ($fixture) {
         if (!(Test-Path -LiteralPath 'HKCU:\Software\SweeplyTests')) {
