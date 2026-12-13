@@ -4,9 +4,13 @@ macOS용 작은 청소 앱. 캐시 · 로그 · 휴지통 같은 정크를 찾�
 
 SwiftUI 네이티브 앱이다. 기본으로 네트워크 요청을 하나도 보내지 않는다. 사용자가 설정에서 **새 버전 확인**을 켰을 때만 새 버전 확인 요청 하나를 보낸다([새 버전 알림](#새-버전-알림)). 분석 · 자동 업데이트 · 텔레메트리가 없고, sudo · 관리자 권한을 쓰지 않는다.
 
+Windows 10 · 11용 미리보기도 있다([Windows (미리보기)](#windows-미리보기)).
+
 > **초기 버전이다.** 파일을 지우는 도구이므로 사용자 책임으로 쓴다. 정리 전에 무엇을 지우는지 확인 창을 꼭 읽고, 중요한 자료는 백업해 둔다. MIT 라이선스로 배포하며 어떤 보증도 하지 않는다.
 
 ## 설치
+
+### macOS
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/chonghg22/sweeply/main/install.sh | bash
@@ -21,6 +25,31 @@ curl -fsSL https://raw.githubusercontent.com/chonghg22/sweeply/main/install.sh |
 **공증받지 않은 앱이다.** ad-hoc 서명만 했기 때문에 릴리스 페이지에서 zip을 브라우저로 받아 열면 macOS(Gatekeeper)가 "확인되지 않은 개발자" 등으로 막는다. 그래서 위 설치 스크립트를 권한다(curl로 받은 파일은 격리 표시가 붙지 않는다). 브라우저로 받았다면 Finder에서 앱을 우클릭 › 열기로 한 번 허용하거나, 시스템 설정 › 개인정보 보호 및 보안에서 "그래도 열기"를 누른다.
 
 스크립트를 먼저 읽어 보고 싶으면: [install.sh](install.sh)
+
+### Windows (미리보기)
+
+[v0.4.0-windows-preview.1](https://github.com/chonghg22/sweeply/releases/tag/v0.4.0-windows-preview.1) 릴리스(prerelease)에서 아래 세 파일을 같은 폴더에 받는다.
+
+- [Sweeply-windows-x64-preview.zip](https://github.com/chonghg22/sweeply/releases/download/v0.4.0-windows-preview.1/Sweeply-windows-x64-preview.zip)
+- [Sweeply-windows-x64-preview.zip.sha256](https://github.com/chonghg22/sweeply/releases/download/v0.4.0-windows-preview.1/Sweeply-windows-x64-preview.zip.sha256)
+- [install.ps1](https://github.com/chonghg22/sweeply/releases/download/v0.4.0-windows-preview.1/install.ps1)
+
+그 폴더에서 관리자가 아닌 일반 PowerShell을 열고 실행한다. `-Sha256` 값은 `.sha256` 파일의 값과 같다.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Archive .\Sweeply-windows-x64-preview.zip -Sha256 C933669935B3300B304C38A685A2BCF62CB3036A7E9D5C649B119666D6983AF8
+```
+
+- `%LOCALAPPDATA%\Programs\Sweeply`에 설치한다. 관리자 권한은 필요 없다(관리자 PowerShell에서는 거부한다).
+- **코드 서명이 없는 미리보기다.** 처음 실행할 때 SmartScreen 경고("Windows의 PC 보호")가 뜨면 **추가 정보 › 실행**을 누른다.
+- 제거는 설정 › 앱 › 설치된 앱에서 Sweeply를 고르거나 아래 명령을 실행한다.
+
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\Sweeply\install.ps1" -Uninstall
+  ```
+
+- Windows 10 1809 이상 · Windows 11, x64.
+- 미리보기 범위: 사용자 영역만 찾고 정리한다. 관리자 영역의 흔적과 OneDrive · 클라우드 동기화 폴더는 정리하지 않는다. 자세한 내용은 [sweeply-windows/README.md](sweeply-windows/README.md).
 
 ### 쓱싹(0.1.x)에서 올라오기
 
