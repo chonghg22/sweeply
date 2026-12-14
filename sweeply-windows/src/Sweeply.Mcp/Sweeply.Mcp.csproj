@@ -13,6 +13,8 @@
     <IsAotCompatible>true</IsAotCompatible>
     <!-- TaskDialogIndirect는 공용 컨트롤 v6에만 있다: 매니페스트로 v6를 쓴다(없으면 확인 창을 띄우지 못하고 거부한다) -->
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- 확인 창의 작업 표시줄 · Alt+Tab 아이콘(앱과 같은 .ico, 리소스 ID 32512) -->
+    <ApplicationIcon>..\..\assets\icon\Sweeply.ico</ApplicationIcon>
     <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>

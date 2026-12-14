@@ -106,6 +106,12 @@ try {
     }
     $link=(New-Object -ComObject WScript.Shell).CreateShortcut($i.Shortcut)
     if($link.TargetPath -ne $i.Application -or $link.Arguments -ne ('--page apps --fixture-id ' + $id.ToString('N'))){throw 'Fixture shortcut does not point to the installed app'}
+    if($link.IconLocation -ne ($i.Application + ',0')){throw "Fixture shortcut icon does not come from the installed app: $($link.IconLocation)"}
+    $displayIcon=(Get-ItemProperty -LiteralPath $i.RegistryKey).DisplayIcon
+    if($displayIcon -cne ($i.Application + ',0')){throw "Registered DisplayIcon does not point to the installed app: $displayIcon"}
+    # Sweeply.exe and sweeply-mcp.exe must carry an icon resource (otherwise both point at a blank default icon).
+    Add-Type -Namespace SweeplyVerify -Name Shell -MemberDefinition '[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern uint ExtractIconExW(string file, int index, IntPtr[] large, IntPtr[] small, uint count);'
+    foreach($f in $i.Application,$mcp){ if([SweeplyVerify.Shell]::ExtractIconExW($f, -1, $null, $null, 0) -lt 1){throw "Installed file has no icon resource: $f"} }
     $extract=$env:DOTNET_BUNDLE_EXTRACT_BASE_DIR
     try {
         $env:DOTNET_BUNDLE_EXTRACT_BASE_DIR=Join-Path $i.InstallationRoot 'BundleCache'
@@ -128,4 +134,4 @@ try {
     }
 }
 if((Test-Path -LiteralPath $i.Application) -or (Test-Path -LiteralPath $mcp) -or (Test-Path -LiteralPath $i.Shortcut) -or (Test-Path -LiteralPath $i.RegistryKey) -or (Test-Path -LiteralPath $i.UninstallScript)){throw 'Preview uninstall left a package component'}
-'Hash rejection, MOTW cleared on installed files, verified fixture shortcut, app exit 0, installed MCP --check, registered UninstallString under Restricted policy: PASS' | Out-File -LiteralPath (Join-Path $d 'installation.log') -Encoding utf8 -Append
+'Hash rejection, MOTW cleared on installed files, verified fixture shortcut and icons, app exit 0, installed MCP --check, registered UninstallString under Restricted policy: PASS' | Out-File -LiteralPath (Join-Path $d 'installation.log') -Encoding utf8 -Append

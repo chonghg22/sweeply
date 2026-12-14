@@ -41,6 +41,7 @@ public sealed class MainWindow : Window
     public MainWindow(Func<IConfirmService, AppServices> createServices, string startPage = "home")
     {
         Title = "Sweeply";
+        Icon = Brand.LoadIcon();
         // 초안 크기 1280×860. 화면이 작으면 작업 영역에 맞춘다
         Width = Math.Min(1280, SystemParameters.WorkArea.Width - 40);
         Height = Math.Min(860, SystemParameters.WorkArea.Height - 40);

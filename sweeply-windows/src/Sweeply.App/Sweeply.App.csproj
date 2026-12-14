@@ -12,6 +12,8 @@
     <Product>Sweeply</Product>
     <Description>Sweeply — 디스크 정리 앱(Windows)</Description>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- 앱 아이콘(exe · 작업 표시줄 · 시작 메뉴 바로가기 · 설치된 앱 목록). 원본과 생성 스크립트: assets/icon -->
+    <ApplicationIcon>..\..\assets\icon\Sweeply.ico</ApplicationIcon>
     <!-- WPF Fluent ThemeMode는 아직 실험 API(WPF0001)라 이 프로젝트에서만 경고를 끈다 -->
     <NoWarn>$(NoWarn);WPF0001</NoWarn>
     <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
@@ -19,6 +21,10 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Sweeply.App.Tests" />
     <InternalsVisibleTo Include="Sweeply.Screens" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 창 아이콘(Brand.LoadIcon)이 읽는 같은 .ico -->
+    <Resource Include="..\..\assets\icon\Sweeply.ico" Link="Assets\Sweeply.ico" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Sweeply.Core\Sweeply.Core.csproj" />
