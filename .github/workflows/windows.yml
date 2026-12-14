@@ -235,7 +235,8 @@ jobs:
           # MCP(AI 도구)에는 관리자 도우미 코드가 없어야 한다(트리밍으로 빠졌는지 바이너리에서 확인)
           $bytes = [IO.File]::ReadAllBytes($exe)
           $u = [Text.Encoding]::Unicode.GetString($bytes); $a = [Text.Encoding]::ASCII.GetString($bytes)
-          foreach ($needle in 'sweeply-elevate', 'runas', 'HelperLauncher', 'ElevationClient', 'MachineUninstallCommand') {
+          # (InternalsVisibleTo("sweeply-elevate") 어셈블리 특성 문자열은 코드가 아니라서 실행 파일 이름 · 파이프 접두로 본다)
+          foreach ($needle in 'sweeply-elevate.exe', 'sweeply-elevate-', 'runas', 'HelperLauncher', 'ElevationClient', 'MachineUninstallCommand', 'PinnedExecutable') {
             if ($u.Contains($needle) -or $a.Contains($needle)) { Write-Error "sweeply-mcp.exe에 관리자 도우미 코드가 들어 있음: $needle"; exit 1 }
           }
           Write-Host "sweeply-mcp NativeAOT 통과: $((Get-Item $exe).Length / 1MB) MB"
