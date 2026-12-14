@@ -41,6 +41,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Archive .\Swe
 ```
 
 - `%LOCALAPPDATA%\Programs\Sweeply`에 설치한다. 관리자 권한은 필요 없다(관리자 PowerShell에서는 거부한다).
+- **업데이트**는 새 릴리스의 세 파일을 받아 같은 명령을 새 파일(새 `install.ps1`·ZIP·`-Sha256` 값)로 다시 실행한다. 먼저 제거할 필요가 없다. Sweeply와 AI 앱(sweeply-mcp를 쓰는 Claude 등)을 닫은 뒤 실행한다. 실행 중이면 설치는 아무것도 바꾸지 않고 멈춘다. 설정(`%LOCALAPPDATA%\Sweeply`)과 AI 연결 설정은 그대로 둔다.
 - **코드 서명이 없는 미리보기다.** 처음 실행할 때 SmartScreen 경고("Windows의 PC 보호")가 뜨면 **추가 정보 › 실행**을 누른다.
 - 제거는 설정 › 앱 › 설치된 앱에서 Sweeply를 고르거나 아래 명령을 실행한다.
 
