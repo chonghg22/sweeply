@@ -12,6 +12,10 @@
     <ApplicationIcon>..\..\assets\icon\Sweeply.ico</ApplicationIcon>
     <Product>Sweeply 관리자 도우미</Product>
   </PropertyGroup>
+  <!-- 게시(NativeAOT 단일 파일)할 때만: 시작 시 도우미 폴더에 DLL · .local 등이 있으면 거부 -->
+  <PropertyGroup Condition="'$(_IsPublishing)' == 'true'">
+    <DefineConstants>$(DefineConstants);SWEEPLY_SINGLE_FILE</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <!-- 정적 가져오기 DLL도 System32에서만 찾는다(사용자 쓰기 폴더의 DLL 심기 방지). 지연 로드는 쓰지 않는다. -->
     <LinkerArg Include="/DEPENDENTLOADFLAG:0x800" />

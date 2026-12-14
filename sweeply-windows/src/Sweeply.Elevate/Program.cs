@@ -22,7 +22,12 @@ public static class Program
     public static int Main(string[] args)
     {
         HelperIntegrity.RestrictDllSearch();
-        bool singleFile = !System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported;
+        // 게시본(dotnet publish = NativeAOT 단일 파일)에서만 폴더 위생을 본다. 개발 빌드(시험이 쓰는 프레임워크 의존 exe)는 옆에 DLL이 있다.
+#if SWEEPLY_SINGLE_FILE
+        const bool singleFile = true;
+#else
+        const bool singleFile = false;
+#endif
         if (HelperIntegrity.Check(Environment.ProcessPath, singleFile) is not null) return 5;
         string? temp = AdminFolders.UninstallTemp();
         string? backup = AdminFolders.RegistryBackup();
