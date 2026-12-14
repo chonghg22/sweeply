@@ -56,10 +56,56 @@ public static class HomeView
                 {
                     return ("연결 상태를 읽지 못했어요", "muted");
                 }
+            case "startup":
+                var st = s.Startup;
+                return st.State switch
+                {
+                    PageState.Results when st.Total == 0 => ("시작 프로그램이 없어요", "ok"),
+                    PageState.Results => ($"{st.Total}개 중 {st.OnCount}개 켜져 있어요", st.OnCount > 8 ? "warn" : "muted"),
+                    PageState.Failed => ("읽지 못했어요", "warn"),
+                    _ => ("읽고 있어요", "muted"),
+                };
+            case "tasks":
+                var tk = s.Tasks;
+                return tk.State switch
+                {
+                    PageState.Results => ($"앱 작업 {tk.AppCount}개 · 켜진 것 {tk.AppOnCount}개", "muted"),
+                    PageState.Failed => ("읽지 못했어요", "warn"),
+                    _ => ("읽고 있어요", "muted"),
+                };
+            case "health":
+                var h = s.Health;
+                if (h.State != PageState.Results) return h.State == PageState.Failed ? ("읽지 못했어요", "warn") : ("읽고 있어요", "muted");
+                return h.Worst is { } w
+                    ? ($"디스크 {w.Disk.Health}" + (h.MaxPowerOnHours is { } hrs ? $" · {hrs:N0}시간" : ""), w.HealthKind is "ok" ? "ok" : w.HealthKind is "muted" ? "muted" : "warn")
+                    : ("디스크 정보 없음", "muted");
+            case "bsod":
+                var c = s.Crashes;
+                if (c.State != PageState.Results) return c.State == PageState.Failed ? ("읽지 못했어요", "warn") : ("읽고 있어요", "muted");
+                return c.Latest is { } last ? ($"{c.CrashCount}번 · 마지막 {last.Time.LocalDateTime:M월 d일}", "warn") : ("블루스크린 기록 없음", "ok");
+            case "dns":
+                var d = s.Dns;
+                if (d.State != PageState.Results) return d.State == PageState.Failed ? ("읽지 못했어요", "warn") : ("점검하고 있어요", "muted");
+                return (d.VerdictText, d.Verdict == "ok" ? "ok" : "warn");
+            case "sysinfo":
+                var si = s.SysInfo;
+                return si.State == PageState.Results ? (si.Short, "muted") : si.State == PageState.Failed ? ("읽지 못했어요", "warn") : ("읽고 있어요", "muted");
             default:
                 return ("", "muted");
         }
     }
+
+    /// <summary>라이트 타일 오른쪽 위 꼬리표(값이 있을 때만). kind: acc · ok · warn · bad · muted</summary>
+    internal static (string Text, string Kind)? TileBadge(PageInfo p, AppServices s) => p.Key switch
+    {
+        "startup" when s.Startup.State == PageState.Results && s.Startup.Total > 0 => ($"{s.Startup.OnCount}개 켜짐", s.Startup.OnCount > 8 ? "warn" : "muted"),
+        "tasks" when s.Tasks.State == PageState.Results => ($"앱 작업 {s.Tasks.AppCount}", "muted"),
+        "health" when s.Health.State == PageState.Results && s.Health.Worst is { } w => (w.Disk.Health, w.HealthKind is "ok" ? "ok" : w.HealthKind is "muted" ? "muted" : "warn"),
+        "bsod" when s.Crashes.State == PageState.Results => s.Crashes.CrashCount > 0 ? ($"{s.Crashes.CrashCount}번", "bad") : ("없음", "ok"),
+        "dns" when s.Dns.State == PageState.Results => s.Dns.Verdict == "ok" ? ("정상", "ok") : ("확인", "warn"),
+        "sysinfo" when s.SysInfo.State == PageState.Results && s.SysInfo.Report?.RamBytes is { } ram => ($"RAM {Math.Round(ram / (double)Sizes.GiB)} GB", "muted"),
+        _ => null,
+    };
 
     internal static string KindBrush(string kind) => kind switch { "acc" => "Sw.Accent", "ok" => "Sw.Ok", "warn" => "Sw.Warn", _ => "Sw.Muted" };
 
@@ -105,12 +151,18 @@ public abstract class HomeBase : UserControl, IDetachable
     protected readonly AppServices S;
     protected HomeViewModel Vm => S.Home;
     private bool _dirty;
+    private bool _queued;
     private int _layoutKey = -1;
+
+    private readonly INotifyPropertyChanged[] _pcCare;
 
     protected HomeBase(AppServices services)
     {
         S = services;
         Vm.PropertyChanged += OnChanged;
+        // 홈 타일 · 게이지 카드가 쓰는 PC 관리 값(모두 읽기만 한 결과)
+        _pcCare = [S.Startup, S.Tasks, S.Health, S.Crashes, S.Dns, S.SysInfo];
+        foreach (var src in _pcCare) src.PropertyChanged += OnChanged;
         IsVisibleChanged += (_, _) => { if (IsVisible && _dirty) Render(); };
         SizeChanged += (_, e) =>
         {
@@ -119,7 +171,11 @@ public abstract class HomeBase : UserControl, IDetachable
         Render();
     }
 
-    public void Detach() => Vm.PropertyChanged -= OnChanged;
+    public void Detach()
+    {
+        Vm.PropertyChanged -= OnChanged;
+        foreach (var src in _pcCare) src.PropertyChanged -= OnChanged;
+    }
 
     private void OnChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -128,8 +184,11 @@ public abstract class HomeBase : UserControl, IDetachable
             Dispatcher.BeginInvoke(() => OnChanged(sender, e));
             return;
         }
-        if (IsVisible) Render();
-        else _dirty = true;
+        if (!IsVisible) { _dirty = true; return; }
+        // 여러 값이 한꺼번에 바뀌어도 한 번만 다시 그린다
+        if (_queued) return;
+        _queued = true;
+        Dispatcher.BeginInvoke(() => { _queued = false; Render(); }, System.Windows.Threading.DispatcherPriority.Background);
     }
 
     protected void Render()
@@ -322,6 +381,9 @@ public sealed class HomeLight(AppServices services) : HomeBase(services)
         return HomeView.Clickable(tile, p.TileTitle ?? p.Title, () => S.Navigate(p.Key));
     }
 
+    private Brush BadgeBg(string kind) => (Brush)FindResource(kind switch { "ok" => "Sw.SuccessBg", "warn" => "Sw.CautionBg", "bad" => "Sw.CriticalBg", _ => "Sw.NeutralBg" });
+    private Brush BadgeFg(string kind) => (Brush)FindResource(kind switch { "ok" => "Sw.SuccessText", "warn" => "Sw.CautionText", "bad" => "Sw.CriticalText", _ => "Sw.NeutralText" });
+
     private Border? Badge(PageInfo p)
     {
         (string text, Brush bg, Brush fg)? b = p.Key switch
@@ -329,6 +391,7 @@ public sealed class HomeLight(AppServices services) : HomeBase(services)
             "scan" when Vm.HasResults && Vm.CleanableBytes > 0 => (Sizes.Format(Vm.CleanableBytes), Hex(p.Color), Brushes.White),
             "ai" when HomeView.Status(p, S).Kind != "ok" => ("새로", Hex("#F59F00"), Brushes.White),
             _ when !p.Ready => ("준비 중", (Brush)FindResource("Sw.NeutralBg"), (Brush)FindResource("Sw.NeutralText")),
+            _ when HomeView.TileBadge(p, S) is { } tb => (tb.Text, BadgeBg(tb.Kind), BadgeFg(tb.Kind)),
             _ => null,
         };
         if (b is not { } x) return null;
@@ -362,9 +425,9 @@ public sealed class HomeDark(AppServices services) : HomeBase(services)
         var minis = new Grid();
         var cards = new[]
         {
-            Mini("health", "디스크 건강", "", "Sw.Ok", 0),
-            Mini("health", "디스크 사용시간", "", "Sw.Info", 0),
-            Mini("startup", "시작 프로그램", "", "Sw.Warn", 0),
+            HealthMini(),
+            HoursMini(),
+            StartupMini(),
         };
         if (narrow)
         {
@@ -452,12 +515,42 @@ public sealed class HomeDark(AppServices services) : HomeBase(services)
         return card;
     }
 
-    private Button Mini(string target, string label, string glyph, string brush, double fraction)
+    private Button HealthMini()
+    {
+        var h = S.Health;
+        if (h.State != PageState.Results || h.Worst is not { } w)
+            return Mini("health", "디스크 건강", "\uE95E", "Sw.Muted", 0, h.State == PageState.Failed ? "읽지 못했어요" : "읽고 있어요", muted: true);
+        string brush = w.HealthKind switch { "ok" => "Sw.Ok", "warn" => "Sw.Warn", "bad" => "Sw.Bad", _ => "Sw.Muted" };
+        return Mini("health", "디스크 건강", "\uE95E", brush, w.HealthKind == "ok" ? 1 : 0.5, w.Disk.Health, w.HealthKind == "muted");
+    }
+
+    private Button HoursMini()
+    {
+        var h = S.Health;
+        if (h.State != PageState.Results)
+            return Mini("health", "디스크 사용시간", "\uE823", "Sw.Muted", 0, h.State == PageState.Failed ? "읽지 못했어요" : "읽고 있어요", muted: true);
+        // 관리자 권한이 없으면 드라이브가 알려 주지 않는다: '알 수 없음' + 이유
+        if (h.MaxPowerOnHours is not { } hours)
+            return Mini("health", "디스크 사용시간", "\uE823", "Sw.Muted", 0, "알 수 없음", muted: true, note: "관리자 권한 필요");
+        return Mini("health", "디스크 사용시간", "\uE823", "Sw.Info", Math.Min(1, hours / 26280.0), $"{hours:N0}시간");
+    }
+
+    private Button StartupMini()
+    {
+        var st = S.Startup;
+        if (st.State != PageState.Results)
+            return Mini("startup", "시작 프로그램", "\uE7E8", "Sw.Muted", 0, st.State == PageState.Failed ? "읽지 못했어요" : "읽고 있어요", muted: true);
+        return Mini("startup", "시작 프로그램", "\uE7E8", st.OnCount > 8 ? "Sw.Warn" : "Sw.Accent", st.Total == 0 ? 0 : (double)st.OnCount / st.Total,
+            $"{st.OnCount}개 켜짐", note: $"전체 {st.Total}개");
+    }
+
+    private Button Mini(string target, string label, string glyph, string brush, double fraction, string value, bool muted = false, string? note = null)
     {
         var icon = Glyph(glyph, 15, brush);
         var ring = Charts.Ring(52, 6, fraction > 0 ? [(fraction, (Brush)FindResource(brush))] : [], "Sw.RingTrack", 0, icon);
-        var text = V(T(label, "Secondary", 12).Also(t => t.FontWeight = FontWeights.SemiBold),
-            T("곧 나와요", "BodyStrong", 18).Fg("Sw.Muted").Also(t => t.FontWeight = FontWeights.Bold));
+        var big = H(T(value, "BodyStrong", 18).Fg(muted ? "Sw.Muted" : "Sw.Ink").Also(t => t.FontWeight = FontWeights.Bold));
+        if (note is not null) big.Children.Add(T(note, "Secondary", 11.5).VCenter().M(8, 3, 0, 0));
+        var text = V(T(label, "Secondary", 12).Also(t => t.FontWeight = FontWeights.SemiBold), big);
         text.VerticalAlignment = VerticalAlignment.Center;
         var card = new Border { Style = S("Card"), Margin = new Thickness(0), Padding = new Thickness(16, 14, 16, 14), MinHeight = 84, Child = Row(ring, text, null, 14) };
         return HomeView.Clickable(card, label, () => S.Navigate(target));

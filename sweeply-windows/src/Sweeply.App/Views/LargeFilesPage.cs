@@ -14,6 +14,7 @@ public sealed class LargeFilesPage : UserControl, IDetachable
     private StackPanel? _rows;
     private TextBlock? _selection;
     private Button? _move;
+    private Button? _videoChip;
 
     public LargeFilesPage(LargeFilesViewModel vm)
     {
@@ -31,7 +32,7 @@ public sealed class LargeFilesPage : UserControl, IDetachable
             Dispatcher.BeginInvoke(() => OnChanged(sender, e));
             return;
         }
-        if (e.PropertyName is "" || (e.PropertyName == nameof(LargeFilesViewModel.State) && _vm.State != _rendered)) Render();
+        if (e.PropertyName is "" or nameof(LargeFilesViewModel.VideoOnly) || (e.PropertyName == nameof(LargeFilesViewModel.State) && _vm.State != _rendered)) Render();
         else if (e.PropertyName == nameof(LargeFilesViewModel.Files)) FillRows();
         UpdateSelection();
     }
@@ -40,6 +41,7 @@ public sealed class LargeFilesPage : UserControl, IDetachable
     {
         _rendered = _vm.State;
         _rows = null;
+        _videoChip = null;
         var rescan = Btn("다시 스캔", "\uE72C");
         rescan.Click += async (_, _) => await _vm.ScanAsync();
         string scope = $"{_vm.ProfilePath} 안 · AppData · 숨김 폴더 · OneDrive · 동기화 폴더 · 다른 드라이브는 보지 않아요";
@@ -91,7 +93,11 @@ public sealed class LargeFilesPage : UserControl, IDetachable
             .Bind(System.Windows.Controls.Primitives.Selector.SelectedIndexProperty, _vm, nameof(LargeFilesViewModel.ThresholdIndex), System.Windows.Data.BindingMode.TwoWay);
         var sort = new ComboBox { Width = 150, ItemsSource = LargeFilesViewModel.Sorts.Select(t => t.Label).ToList() }.Named("정렬")
             .Bind(System.Windows.Controls.Primitives.Selector.SelectedIndexProperty, _vm, nameof(LargeFilesViewModel.SortIndex), System.Windows.Data.BindingMode.TwoWay);
-        var tools = H(T("기준 크기", "Body").VCenter().M(0, 0, 8, 0), size, T("정렬", "Body").VCenter().M(20, 0, 8, 0), sort);
+        // 동영상 필터: 확장자로만 고른다(파일을 열지 않는다). 켜면 동영상이 아닌 파일은 목록과 고른 것에서 빠진다
+        var allKinds = Chip($"모든 파일", !_vm.VideoOnly, () => _vm.VideoOnly = false).Named("모든 파일");
+        var videos = _videoChip = Chip($"동영상만 {_vm.VideoCount}", _vm.VideoOnly, () => _vm.VideoOnly = true, "").Named("동영상만");
+        var tools = H(T("기준 크기", "Body").VCenter().M(0, 0, 8, 0), size, T("정렬", "Body").VCenter().M(20, 0, 8, 0), sort,
+            T("종류", "Body").VCenter().M(20, 0, 8, 0), allKinds, videos.M(6, 0, 0, 0));
         tools.Margin = new Thickness(0, 0, 0, 12);
         DockPanel.SetDock(tools, Dock.Top);
         page.Children.Add(tools);
@@ -127,10 +133,13 @@ public sealed class LargeFilesPage : UserControl, IDetachable
     private void FillRows()
     {
         if (_rows is null) return;
+        if (_videoChip is not null) ChipLabel(_videoChip, $"동영상만 {_vm.VideoCount}");
         _rows.Children.Clear();
         if (_vm.Files.Count == 0)
         {
-            _rows.Children.Add(T($"{LargeFilesViewModel.Thresholds[_vm.ThresholdIndex].Label}인 파일이 없어요. 기준 크기를 낮춰 보세요.", "Body")
+            _rows.Children.Add(T(_vm.VideoOnly
+                    ? $"{LargeFilesViewModel.Thresholds[_vm.ThresholdIndex].Label}인 동영상 파일이 없어요. 기준 크기를 낮추거나 '모든 파일'을 눌러 보세요."
+                    : $"{LargeFilesViewModel.Thresholds[_vm.ThresholdIndex].Label}인 파일이 없어요. 기준 크기를 낮춰 보세요.", "Body")
                 .Fg("TextFillColorSecondaryBrush").M(20, 16, 20, 16));
             return;
         }

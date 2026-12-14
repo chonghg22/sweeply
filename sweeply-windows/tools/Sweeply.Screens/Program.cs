@@ -32,7 +32,8 @@ public static class Program
         {
             try
             {
-                if (mode == "v2") await V2(outDir, Arg(args, "--sizes") ?? "1280x860", Arg(args, "--scale"));
+                if (mode == "v3") await V3(outDir);
+                else if (mode == "v2") await V2(outDir, Arg(args, "--sizes") ?? "1280x860", Arg(args, "--scale"));
                 else if (mode == "real") await Real(theme, outDir);
                 else await Demo(theme, outDir);
             }
@@ -103,10 +104,72 @@ public static class Program
         w.Close();
     }
 
-    private static MainWindow Open(ISweeplyEngine engine, string page, double height = 1000)
+    /// <summary>
+    /// PC 관리 화면 캡처: 이 PC를 읽기만 하고(시작 프로그램 · 예약 작업 · 디스크 · 이벤트 로그 · DNS · 시스템 정보 · 큰 파일),
+    /// 라이트 · 다크로 홈 + 6화면 + 큰 파일(동영상 필터)을 찍는다. 켬/끔 · 되돌리기는 <see cref="NoChangePcCare"/>가 거부하고, 스위치는 누르지 않는다.
+    /// </summary>
+    private static async Task V3(string dir)
+    {
+        var engine = new NoCleanEngine(new CoreEngine(UserLocations.Current));
+        var pcCare = new NoChangePcCare(new CorePcCare());
+        var w = Open(engine, "home", 860, pcCare);
+        w.Width = 1280;
+        var s = w.Services;
+        await Until(() => s.SmartScan.State is not (PageState.Idle or PageState.Scanning), TimeSpan.FromMinutes(10));
+        await s.WarmUpPcCareOnce().WaitAsync(TimeSpan.FromMinutes(5));
+        w.Navigate("large");
+        await Until(() => s.LargeFiles.State is not (PageState.Idle or PageState.Scanning), TimeSpan.FromMinutes(10));
+        s.LargeFiles.ThresholdIndex = 0;
+        s.LargeFiles.VideoOnly = true;
+        File.WriteAllText(Path.Combine(dir, "summary.txt"), string.Join(Environment.NewLine,
+            $"시작 프로그램 {s.Startup.Total}개 · 켜짐 {s.Startup.OnCount} · 관리자 필요 {s.Startup.LockedCount}",
+            $"예약 작업 앱 {s.Tasks.AppCount}개 · 바꿀 수 있음 {s.Tasks.ToggleableCount} · 시스템 {s.Tasks.SystemCount}",
+            $"디스크 {s.Health.Disks.Count}개 · 가장 나쁜 상태 {s.Health.Worst?.Disk.Health} · 전원 켜진 시간 {(s.Health.MaxPowerOnHours?.ToString() ?? "알 수 없음")}",
+            $"블루스크린 {s.Crashes.CrashCount}번 · 갑자기 꺼짐 {s.Crashes.UnexpectedCount}번",
+            $"DNS {s.Dns.VerdictText}",
+            $"시스템 {s.SysInfo.Short}",
+            $"큰 파일(100 MB 이상) 동영상 {s.LargeFiles.VideoCount}개"));
+        var pages = new[] { "home", "startup", "tasks", "health", "bsod", "dns", "sysinfo", "large" };
+        foreach (var themeName in new[] { "light", "dark" })
+        {
+            Sweeply.App.Shell.Theme.SetChoice(themeName == "dark" ? ThemeChoice.Dark : ThemeChoice.Light);
+            await Task.Delay(500);
+            if (w.IsDarkLayout != (themeName == "dark")) throw new InvalidOperationException("테마를 바꿨는데 레이아웃이 그대로다");
+            foreach (var key in pages)
+            {
+                w.Navigate(key);
+                await Shot(w, dir, key == "large" ? "large-video" : key, themeName);
+            }
+            // 바꿀 수 없는 항목(스위치 막힘 + 이유)만 모아 한 번 더
+            s.Startup.Filter = StartupFilter.Locked;
+            w.Navigate("startup");
+            await Shot(w, dir, "startup-locked", themeName);
+            s.Startup.Filter = StartupFilter.All;
+        }
+        if (engine.Refused > 0 || pcCare.Refused > 0) throw new InvalidOperationException("바꾸기 요청이 엔진까지 갔다");
+        w.Close();
+
+        // 이 PC에 큰 동영상이 없을 수 있어 동영상 필터는 가짜 엔진(파일 시스템을 건드리지 않음)으로도 한 번 찍는다
+        var demo = Open(new DemoEngine(), "large", 860, pcCare);
+        demo.Width = 1280;
+        await Until(() => demo.Services.LargeFiles.State == PageState.Results, TimeSpan.FromSeconds(10));
+        demo.Services.LargeFiles.ThresholdIndex = 0;
+        demo.Services.LargeFiles.VideoOnly = true;
+        foreach (var themeName in new[] { "light", "dark" })
+        {
+            Sweeply.App.Shell.Theme.SetChoice(themeName == "dark" ? ThemeChoice.Dark : ThemeChoice.Light);
+            await Task.Delay(500);
+            demo.Navigate("large");
+            await Shot(demo, dir, "large-video-demo", themeName);
+        }
+        demo.Close();
+    }
+
+    private static MainWindow Open(ISweeplyEngine engine, string page, double height = 1000, IPcCareEngine? pcCare = null)
     {
         var w = new MainWindow(confirm => new AppServices
         {
+            PcCare = pcCare ?? new NoChangePcCare(new CorePcCare()),
             Engine = engine,
             Confirm = confirm,
             Links = new NoLinks(),
@@ -328,6 +391,30 @@ internal sealed class NoCleanEngine(ISweeplyEngine inner) : ISweeplyEngine
     {
         Refused++;
         throw new InvalidOperationException("캡처 도구는 휴지통으로 옮기지 않는다");
+    }
+}
+
+/// <summary>읽기는 그대로, 켬/끔 · 되돌리기는 거부하는 PC 관리 엔진(이 PC에서 캡처할 때 실제 시작 프로그램 · 예약 작업을 바꾸지 않는다)</summary>
+internal sealed class NoChangePcCare(IPcCareEngine inner) : IPcCareEngine
+{
+    public int Refused { get; private set; }
+    public Sweeply.Core.PcCare.StartupScanResult ScanStartup() => inner.ScanStartup();
+    public Sweeply.Core.PcCare.ScheduledTaskScanResult ScanTasks() => inner.ScanTasks();
+    public IReadOnlyList<Sweeply.Core.PcCare.ChangeRecord> Undoable(Sweeply.Core.PcCare.ChangeKind kind) => inner.Undoable(kind);
+    public Sweeply.Core.PcCare.DiskHealthReport ReadDiskHealth() => inner.ReadDiskHealth();
+    public Sweeply.Core.PcCare.UsageHistory ReadUsage(int days) => inner.ReadUsage(days);
+    public Sweeply.Core.PcCare.CrashHistory ReadCrashes() => inner.ReadCrashes();
+    public Sweeply.Core.PcCare.DnsReport ReadDns() => inner.ReadDns();
+    public Sweeply.Core.PcCare.SystemInfo ReadSystemInfo() => inner.ReadSystemInfo();
+
+    public Sweeply.Core.PcCare.ChangeOutcome SetStartupEnabled(Sweeply.Core.PcCare.StartupScanResult scan, string itemId, bool enable) => Refuse();
+    public Sweeply.Core.PcCare.ChangeOutcome SetTaskEnabled(Sweeply.Core.PcCare.ScheduledTaskScanResult scan, string taskId, bool enable) => Refuse();
+    public Sweeply.Core.PcCare.ChangeOutcome Undo(Sweeply.Core.PcCare.ChangeKind kind, string changeId) => Refuse();
+
+    private Sweeply.Core.PcCare.ChangeOutcome Refuse()
+    {
+        Refused++;
+        return Sweeply.Core.PcCare.ChangeOutcome.Refused("캡처 도구는 바꾸지 않는다");
     }
 }
 

@@ -20,7 +20,7 @@ sweeply-windows/
     Cleaning/Cleaner*.cs    지우기 · 휴지통 이동이 있는 유일한 곳
     Scanning/               JunkScanner · LargeFileScanner · AppInventory · FileWalker · UserLocations
     Uninstalling/           앱 제거: Uninstaller(공식 제거 실행) · ProcessLauncher(프로세스 실행은 여기만) · LeftoverScanner · RegistryRules(허용 목록)
-    PcCare/                 PC 관리(화면은 다음): 시작 프로그램 · 예약 작업 켬/끔(StartupSwitch · put_Enabled만) · 디스크 건강 · 시스템 정보 · 블루스크린 · 사용 시간 · DNS 점검(읽기 전용)
+    PcCare/                 PC 관리: 시작 프로그램 · 예약 작업 켬/끔(StartupSwitch · put_Enabled만) · 디스크 건강 · 시스템 정보 · 블루스크린 · 사용 시간 · DNS 점검(읽기 전용)
     Elevation/              UAC 도우미와의 약속: 파이프(관리자 · SYSTEM만) · 요청(항목 ID만) · 도우미 쪽 검증(ElevatedService)
   src/Sweeply.Scan/         sweeply-scan.exe (읽기 전용 CLI)
   src/Sweeply.App/          Sweeply.exe (WPF, .NET 10 Fluent 테마, 자체 포함 단일 exe)
@@ -28,8 +28,9 @@ sweeply-windows/
     Shell/Theme.cs          테마: 시스템 따르기(기본, AppsUseLightTheme) · 라이트(초안 A) · 다크(초안 B), 바꾸면 사이드바 · 홈 · 스캔 레이아웃도 바뀜
     Themes/Light.xaml · Dark.xaml  초안 A · B 팔레트(Sw.* 토큰 + Fluent 키 덮어쓰기). 두 파일의 키는 같아야 한다
     Services/Engine.cs      화면 → Sweeply.Core 입구(CoreEngine). Cleaner를 아는 유일한 앱 파일
-    ViewModels/             WPF 없이 시험하는 뷰모델(스마트 스캔 · 큰 파일 · 설정)
-    Views/                  코드로 짠 화면(홈 A · B, 스마트 스캔 A · B, 큰 파일 · 설정 · 확인 창 · 곧 나와요)
+    Services/PcCare.cs      PC 관리 화면 → Sweeply.Core.PcCare 입구(CorePcCare). StartupManager · ScheduledTaskManager를 아는 유일한 앱 파일
+    ViewModels/             WPF 없이 시험하는 뷰모델(스마트 스캔 · 큰 파일 · 설정 · PC 관리 6화면)
+    Views/                  코드로 짠 화면(홈 A · B, 스마트 스캔 A · B, 큰 파일 · 설정 · 확인 창, PC 관리: 시작 프로그램 · 예약 작업 · PC 상태 · 블루스크린 · DNS · 시스템 정보)
   src/Sweeply.Elevate/      다음 버전 관리자 도우미 소스(기본 솔루션과 패키지 대상에서 제외)
   src/Sweeply.Ui.Uninstall/ 앱 제거 화면(WPF UserControl + 뷰모델). 앱 본체가 참조해 탐색 항목에 넣는다
   tests/Sweeply.FakeUninstaller/ 가짜 제거 프로그램(시험 키 · 임시 폴더만 다룸)
@@ -37,7 +38,7 @@ sweeply-windows/
   tests/TestKit/FakeApp.cs  가짜 앱 Lumen Notes(임시 폴더 + HKCU\Software\SweeplyTests 시험 키)
   tests/Sweeply.Core.Tests/ xUnit v3
   tests/Sweeply.App.Tests/  뷰모델 단위 시험 + 가짜 프로필 종단 시험 + WPF 연기 시험
-  tools/Sweeply.Screens/    화면 캡처 도구(솔루션 밖): real = 이 PC 읽기 전용 스캔(정리 거부 엔진), demo = 가짜 엔진
+  tools/Sweeply.Screens/    화면 캡처 도구(솔루션 밖): real = 이 PC 읽기 전용 스캔(정리 거부 엔진), demo = 가짜 엔진, v3 = PC 관리 화면(켬/끔 거부 엔진)
   src/Sweeply.Mcp/          sweeply-mcp.exe (stdio MCP 서버, NativeAOT) + AI 요청 확인 창(TaskDialogIndirect)
   src/Sweeply.Connect/      AI 연결: Claude Desktop · Cursor 설정 파일 등록 · 해제, Claude Code 명령
   src/Sweeply.Connect.Wpf/  AI 연결 페이지(화면 5-ai-connect) — 앱 본체에 끼울 UserControl
@@ -65,6 +66,7 @@ CI: `.github/workflows/windows.yml`(windows-latest) — 빌드, 시험(심볼릭
 dotnet publish src/Sweeply.App -p:PublishProfile=win-x64     # → src/Sweeply.App/bin/publish/win-x64/Sweeply.exe
 dotnet run --project tools/Sweeply.Screens -- --mode real --theme dark --out shots   # 화면 캡처(정리하지 않음)
 dotnet run --project tools/Sweeply.Screens -- --mode v2 --theme light --sizes 1280x860,900x600 --out shots   # 라이트 · 다크 전 화면(창을 연 채 테마 전환)
+dotnet run --project tools/Sweeply.Screens -- --mode v3 --theme light --out shots   # 홈 + PC 관리 6화면 + 큰 파일(동영상) 라이트 · 다크(켬/끔 · 되돌리기 거부)
 ```
 
 NativeAOT를 로컬에서 게시하려면 Visual Studio의 "C++를 사용한 데스크톱 개발"(링커 + Windows SDK)이 필요하다. `Sweeply.Core`는 `IsAotCompatible`(트리밍 · AOT 분석기 경고 = 오류).
@@ -99,10 +101,10 @@ sweeply-scan startup|tasks|health|sysinfo|bsod|uptime|dns [--json]   # PC 관리
 | 긴 경로 | 정리 대상(맨 위 항목)이 259자를 넘으면 "경로가 너무 김"으로 건너뜀. 지우는 폴더 안의 깊은 경로는 `\\?\`로 처리 |
 | 보호 · 시스템 | 드라이브 루트, 프로필, AppData 셋, 알려진 폴더, Temp 자체, 허용 루트 자체는 거부. Windows 폴더 · `$Recycle.Bin` · `System Volume Information` 아래는 무조건 거부 |
 | 휴지통(사용자 파일) | `IFileOperation`(STA, `[GeneratedComInterface]` 소스 생성 COM — NativeAOT 호환). **검사한 그 객체를 옮긴다**: 부모 폴더를 공유 삭제 없이 열어 고정(부모 · 조상 이름 바꾸기 · 정션 바꿔치기 불가) → 이동 직전 경로를 새로 열어 (볼륨 일련번호, 파일 ID)가 검사 때와 같은지, 검사한 핸들의 최종 경로가 그대로인지 확인(셸 항목을 만든 뒤 한 번 더) → 옮긴 뒤 검사한 핸들이 `$Recycle.Bin` 안을 가리키는지로 판정. 조용한 영구 삭제 3중 대응: ① 고정 드라이브 + `SHQueryRecycleBin` 성공 + 그룹 정책(`Policies\Explorer\NoRecycleFiles` · `RecycleBinSize`, HKCU · HKLM) · 예전 전역 설정 · 볼륨 설정(NukeOnDelete · MaxCapacity)상 휴지통이 받아 줄 때만(설정이 없으면 드라이브의 5%로 낮게 추정, 볼륨을 모르면 옮기지 않음) — 아니면 건너뛰고 이유를 보고 ② `FOFX_RECYCLEONDELETE` + `FOF_WANTNUKEWARNING` ③ 휴지통에 안 갔으면 결과에 "영구 삭제됨"으로 적음 |
-| 켬/끔 쓰기(PC 관리) | 지우기가 아니라 값 바꾸기. 레지스트리 쓰기는 `PcCare/StartupSwitch.cs`(HKCU StartupApproved 값만)와 Cleaner에만, 예약 작업은 `PutEnabled`만. 바꾸기 전 원래 값을 되돌리기 기록에 먼저 적는다(아래 [PC 관리](#pc-관리엔진--cli--화면은-디자인-개편-뒤)) |
+| 켬/끔 쓰기(PC 관리) | 지우기가 아니라 값 바꾸기. 레지스트리 쓰기는 `PcCare/StartupSwitch.cs`(HKCU StartupApproved 값만)와 Cleaner에만, 예약 작업은 `PutEnabled`만. 바꾸기 전 원래 값을 되돌리기 기록에 먼저 적는다(아래 [PC 관리](#pc-관리엔진--cli--화면)) |
 | 실패는 건너뜀 | 공유 위반 → "사용 중", 접근 거부 → "권한 없음", 못 읽는 폴더 → 스캔 결과 `unreadable` |
 
-## PC 관리(엔진 · CLI — 화면은 디자인 개편 뒤)
+## PC 관리(엔진 · CLI · 화면)
 
 `Sweeply.Core/PcCare/`. 바꾸는 기능은 시작 프로그램 켬/끔과 사용자 예약 작업 사용/사용 안 함 두 가지뿐이고, 둘 다 **지우지 않고 켬/끔 값만 바꾼다**. 나머지는 모두 읽기 전용이다.
 
@@ -118,6 +120,14 @@ sweeply-scan startup|tasks|health|sysinfo|bsod|uptime|dns [--json]   # PC 관리
 | 큰 파일 | 동영상 필터(`MediaTypes.VideoExtensions`, 확장자만) | — |
 
 시작 영향(높음 · 중간 · 낮음)은 넣지 않았다. 작업 관리자는 부팅 성능 진단 기록(`System32\wdi\LogFiles\StartupInfo`)으로 재는데 그 폴더는 관리자 전용이라 일반 사용자 권한으로는 같은 근거를 읽을 수 없다(`StartupItem.Impact`는 항상 null).
+
+화면(`Shell/Pages.cs`의 관리 · 점검 묶음): 시작 프로그램 · 예약 작업은 켬/끔 스위치, 나머지 넷은 읽기만 한다(DNS 화면에 hosts 고치기 단추 없음). 앱 쪽 규칙:
+
+- 바꾸는 길은 `Services/PcCare.cs`(`CorePcCare`) 하나 — `StartupManager.SetEnabled` · `ScheduledTaskManager.SetEnabled` · 각 `Undo`를 그대로 부르므로 엔진 검사(StartupApproved 값만 · 정규 작업 경로 · 시스템 작업 · 실행 계정 소유권)를 모두 거친다. 시험(`PcCareSourceRulesTests`)이 다른 앱 파일 · MCP 소스가 이 입구를 쓰지 않는지 본다. **MCP(AI 도구)에는 PC 관리 쓰기를 열지 않았다.**
+- 엔진이 `CanToggle = false`라고 한 항목(모든 사용자 · RunOnce · Windows 시스템 작업 · 다른 사용자 · 관리자 권한 작업)은 스위치를 막고 이유 꼬리표(관리자 필요 · 한 번만 실행 · Windows 시스템 · 다른 사용자)와 설명을 보인다. 뷰모델도 그런 항목은 엔진에 보내지 않는다.
+- 켬/끔 뒤 안내줄에 "원래대로 되돌리기"(그 기록의 `Undo`), 머리의 "원래대로 되돌리기"는 가장 최근 바꾸기를 되돌린다.
+- 디스크 전원 켜진 시간 · 마모는 관리자 권한이 없으면 "알 수 없음"과 이유를 보인다(건강 상태는 그대로).
+- 시험: 뷰모델은 가짜 엔진(`FakePcCare`), 종단은 가짜 뿌리(`HKCU\Software\SweeplyTests\App-<id>` · 작업 폴더 `\SweeplyTests\App-<id>`)로만. 실제 시작 프로그램 · 예약 작업 스위치는 누르지 않는다.
 
 안전 장치:
 

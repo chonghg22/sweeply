@@ -107,6 +107,34 @@ internal static class Ui
         return b;
     }
 
+    /// <summary>
+    /// 고르기 칩(초안 A-startup의 '전체 10 · 켜짐 7' 알약). 고른 칩은 글자색 바탕(라이트는 진한 남색, 다크는 밝은 회색)이다.
+    /// 글자는 <see cref="ChipLabel"/>로 나중에 바꿀 수 있다.
+    /// </summary>
+    public static Button Chip(string text, bool selected, Action click, string? glyph = null)
+    {
+        var label = new TextBlock { Text = text, FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        label.SetResourceReference(TextBlock.ForegroundProperty, selected ? "Sw.Bg" : "Sw.Muted2");
+        UIElement content = label;
+        if (glyph is not null)
+        {
+            var g = Glyph(glyph, 12, selected ? "Sw.Bg" : "Sw.Muted2");
+            content = H(g.M(0, 1, 6, 0), label);
+        }
+        var box = new Border { CornerRadius = new CornerRadius(16), Padding = new Thickness(13, 6, 13, 7), BorderThickness = new Thickness(1), Child = content };
+        box.SetResourceReference(Border.BackgroundProperty, selected ? "Sw.Ink" : "Sw.Surface");
+        box.SetResourceReference(Border.BorderBrushProperty, selected ? "Sw.Ink" : "Sw.BtnBorder");
+        var b = new Button { Style = S("PlainButton"), Content = box, Tag = label, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+        System.Windows.Automation.AutomationProperties.SetName(b, text);
+        b.Click += (_, _) => click();
+        return b;
+    }
+
+    public static void ChipLabel(Button chip, string text)
+    {
+        if (chip.Tag is TextBlock t) t.Text = text;
+    }
+
     public static CheckBox Switch(bool on, bool enabled = true) => new() { Style = S("ToggleSwitch"), IsChecked = on, IsEnabled = enabled, VerticalAlignment = VerticalAlignment.Center };
 
     public static CheckBox Check(bool on, bool enabled = true) => new() { IsChecked = on, IsEnabled = enabled, VerticalAlignment = VerticalAlignment.Center, MinWidth = 0, Padding = new Thickness(0) };
