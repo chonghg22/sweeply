@@ -408,11 +408,139 @@ public class PageRegistryTests
     [Fact]
     public void NavigationMatchesTheDraft()
     {
-        Assert.Equal(["scan", "large", "apps", "ai", "settings"], Pages.All.Select(p => p.Key));
-        Assert.Equal(["스마트 스캔", "큰 파일 찾기", "앱 제거", "AI 연결", "설정"], Pages.All.Select(p => p.Title));
+        Assert.Equal(["home", "scan", "large", "apps", "startup", "tasks", "health", "bsod", "dns", "sysinfo", "ai", "settings"], Pages.All.Select(p => p.Key));
+        Assert.Equal(["홈", "스마트 스캔", "큰 파일 찾기", "앱 제거", "시작 프로그램", "예약 작업", "PC 상태", "블루스크린 기록", "DNS·hosts 점검", "시스템 정보", "AI 연결", "설정"],
+            Pages.All.Select(p => p.Title));
         Assert.Equal(NavPlacement.Footer, Pages.Get("settings").Placement);
         Assert.All(Pages.All.Where(p => p.Key != "settings"), p => Assert.Equal(NavPlacement.Top, p.Placement));
         Assert.Equal(Pages.All.Count, Pages.All.Select(p => p.Key).Distinct().Count());
+        // 사이드바 묶음(초안 A): 정리 · 관리 · 점검 · 연결
+        Assert.Equal(["scan", "large", "apps"], Pages.All.Where(p => p.Group == "정리").Select(p => p.Key));
+        Assert.Equal(["startup", "tasks"], Pages.All.Where(p => p.Group == "관리").Select(p => p.Key));
+        Assert.Equal(["health", "bsod", "dns", "sysinfo"], Pages.All.Where(p => p.Group == "점검").Select(p => p.Key));
+        Assert.Equal(["ai"], Pages.All.Where(p => p.Group == "연결").Select(p => p.Key));
+        // 홈 타일 10개 = 묶음에 든 기능, 레일 이름은 모두 있다
+        Assert.Equal(10, Pages.All.Count(p => p.OnHome));
+        Assert.All(Pages.All, p => Assert.False(string.IsNullOrEmpty(p.Rail)));
+        // 엔진이 아직 없는 기능은 '곧 나와요' 화면만
+        Assert.Equal(["startup", "tasks", "health", "bsod", "dns", "sysinfo"], Pages.All.Where(p => !p.Ready).Select(p => p.Key));
+    }
+}
+
+public class ThemeTests
+{
+    private static string AppDir()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Sweeply.slnx"))) dir = dir.Parent;
+        return Path.Combine(dir!.FullName, "src", "Sweeply.App");
+    }
+
+    private static List<string> Keys(string file)
+    {
+        var doc = System.Xml.Linq.XDocument.Load(Path.Combine(AppDir(), "Themes", file));
+        System.Xml.Linq.XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        return doc.Root!.Elements().Select(e => (string?)e.Attribute(x + "Key") ?? "").ToList();
+    }
+
+    [Fact]
+    public void LightAndDarkDefineTheSameKeys()
+    {
+        var light = Keys("Light.xaml");
+        var dark = Keys("Dark.xaml");
+        Assert.DoesNotContain("", light);
+        Assert.Equal(light.Count, light.Distinct().Count());
+        Assert.Equal(light, dark);
+    }
+
+    [Fact]
+    public void EveryTokenUsedInCodeIsDefined()
+    {
+        var keys = Keys("Light.xaml").ToHashSet();
+        var src = Path.GetDirectoryName(AppDir())!;
+        var used = Directory.EnumerateFiles(src, "*.*", SearchOption.AllDirectories)
+            .Where(f => (f.EndsWith(".cs") || f.EndsWith(".xaml")) && !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}"))
+            .SelectMany(f => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(f), @"Sw\.[A-Za-z0-9]+").Select(m => m.Value))
+            .ToHashSet();
+        Assert.NotEmpty(used);
+        Assert.Equal([], used.Where(k => !keys.Contains(k)).Order().ToList());
+    }
+
+    [Theory]
+    [InlineData(ThemeChoice.Light, true, false)]
+    [InlineData(ThemeChoice.Dark, false, true)]
+    [InlineData(ThemeChoice.System, true, true)]
+    [InlineData(ThemeChoice.System, false, false)]
+    public void ChoiceResolvesAgainstWindowsAppMode(ThemeChoice choice, bool systemDark, bool dark) =>
+        Assert.Equal(dark, Theme.Resolve(choice, () => systemDark));
+
+    [Fact]
+    public void ThemeChoiceIsSavedInSettingsJson()
+    {
+        using var area = new Sweeply.Core.Tests.TempArea();
+        string path = Path.Combine(area.Base, "settings.json");
+        var vm = new SettingsViewModel(new JsonSettingsStore(path), new FakeUpdates(null), currentVersion: "0.4.0");
+        Assert.Equal(ThemeChoice.System, vm.Theme); // 기본: 시스템 설정 따르기
+        var changed = new List<string?>();
+        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        vm.Theme = ThemeChoice.Dark;
+        Assert.Contains(nameof(SettingsViewModel.Theme), changed);
+        Assert.Contains("\"Theme\": \"Dark\"", File.ReadAllText(path));
+        Assert.Equal(ThemeChoice.Dark, new JsonSettingsStore(path).Load().Theme);
+        // 예전 settings.json(테마 없음)은 시스템 따르기로 읽는다
+        File.WriteAllText(path, "{ \"UpdateCheckEnabled\": true }");
+        Assert.Equal(ThemeChoice.System, new JsonSettingsStore(path).Load().Theme);
+    }
+
+    [Fact]
+    public void KeepAllOnlyJoinsHangulSyllables()
+    {
+        Assert.Equal("자\u2060리 차\u2060지", Sweeply.App.Views.Ui.KeepAll("자리 차지"));
+        Assert.Equal("CPU · GB", Sweeply.App.Views.Ui.KeepAll("CPU · GB"));
+    }
+}
+
+public class HomeViewModelTests
+{
+    private sealed class FixedDisk(long total, long free) : IDiskInfo
+    {
+        public int Reads { get; private set; }
+        public DiskSnapshot? Read()
+        {
+            Reads++;
+            return new DiskSnapshot("로컬 디스크 (C:)", total, free);
+        }
+    }
+
+    [Fact]
+    public async Task ShowsScanResultAndDiskLikeTheDraft()
+    {
+        var engine = new FakeEngine
+        {
+            Junk = new JunkScanResult
+            {
+                ScannedAt = DateTimeOffset.Now,
+                Items = [FakeEngine.Item(JunkCategory.tempFiles, "a", 3 * Sizes.GiB), FakeEngine.Item(JunkCategory.developerCaches, "b", Sizes.GiB, Safety.caution)],
+            },
+        };
+        var scan = new SmartScanViewModel(engine, new FakeConfirm(false));
+        var disk = new FixedDisk(100 * Sizes.GiB, 8 * Sizes.GiB);
+        var home = new HomeViewModel(scan, disk);
+        Assert.Equal("PC를 살펴보고 있어요", home.Headline);
+        Assert.Equal("…", home.HeroValue);
+        await scan.ScanAsync();
+        Assert.Equal(PageState.Results, home.State);
+        Assert.Equal("PC가 조금 무거워졌어요", home.Headline); // 92% 사용
+        Assert.Equal("3.0 GB", home.HeroValue); // 주의 항목은 기본으로 고르지 않는다
+        Assert.Equal("거의 찼어요", home.DiskLevel);
+        Assert.True(home.DiskTight);
+        Assert.Equal(11 * Sizes.GiB, home.FreeAfterClean);
+        Assert.StartsWith("오늘 ", home.ScanLine);
+        Assert.EndsWith("스캔은 아무것도 지우지 않아요", home.ScanLine);
+        Assert.True(disk.Reads >= 2); // 스캔이 끝나면 다시 읽는다
+        // 홈의 '정리하기'는 스마트 스캔의 확인 창 길을 탄다: 취소하면 아무것도 지우지 않는다
+        Assert.False(await scan.RequestCleanAsync());
+        Assert.Empty(engine.Cleaned);
     }
 }
 

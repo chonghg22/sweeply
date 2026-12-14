@@ -16,7 +16,7 @@ public sealed class CleanConfirmDialog : UserControl
 {
     public CleanConfirmDialog(CleanPlan plan, Action<bool> close)
     {
-        var body = new StackPanel { Margin = new Thickness(24, 24, 24, 20) };
+        var body = new StackPanel { Margin = new Thickness(26, 26, 26, 20) };
         body.Children.Add(T($"{Sizes.Format(plan.TotalBytes)}를 정리할까요?", "Subtitle").M(0, 0, 0, 6));
         body.Children.Add(T("Sweeply가 아래 항목을 지워요. 정리가 끝나면 비운 양과 건너뛴 항목을 알려 드려요.", "Body").Fg("TextFillColorSecondaryBrush").M(0, 0, 0, 14));
 
@@ -65,7 +65,7 @@ public sealed class TrashConfirmDialog : UserControl
 {
     public TrashConfirmDialog(TrashPlan plan, Action<bool> close)
     {
-        var body = new StackPanel { Margin = new Thickness(24, 24, 24, 20) };
+        var body = new StackPanel { Margin = new Thickness(26, 26, 26, 20) };
         body.Children.Add(T($"파일 {plan.Files.Count}개({Sizes.Format(plan.TotalBytes)})를 휴지통으로 옮길까요?", "Subtitle").M(0, 0, 0, 6));
         body.Children.Add(T("휴지통에서 언제든 되돌릴 수 있어요. 디스크 공간은 휴지통을 비워야 생겨요.", "Body").Fg("TextFillColorSecondaryBrush").M(0, 0, 0, 14));
 
@@ -100,19 +100,23 @@ public sealed class TrashConfirmDialog : UserControl
 
 internal static class Glyphs
 {
-    public static string For(JunkCategory c) => c switch
+    public static string For(JunkCategory c) => Look(c).Glyph;
+
+    /// <summary>분류마다 아이콘 · 색(디자인 초안 A · B의 분류 색)</summary>
+    public static (string Glyph, string Color) Look(JunkCategory c) => c switch
     {
-        JunkCategory.tempFiles => "\uE823",
-        JunkCategory.browserCaches or JunkCategory.webCache => "\uE774",
-        JunkCategory.appCaches => "\uECAA",
-        JunkCategory.thumbnailCache => "\uE8B9",
-        JunkCategory.shaderCache => "\uE7FC",
-        JunkCategory.crashDumps => "\uE783",
-        JunkCategory.developerCaches => "\uE943",
-        JunkCategory.recycleBin => "\uE74D",
-        JunkCategory.systemItems => "\uE770",
-        JunkCategory.virtualDisks => "\uEDA2",
-        _ => "\uE8B7",
+        JunkCategory.browserCaches => ("", "#1C7ED6"),
+        JunkCategory.appCaches => ("", "#7048E8"),
+        JunkCategory.shaderCache => ("", "#E64980"),
+        JunkCategory.thumbnailCache => ("", "#12B886"),
+        JunkCategory.crashDumps => ("", "#F76707"),
+        JunkCategory.tempFiles => ("", "#4C6EF5"),
+        JunkCategory.webCache => ("", "#868E96"),
+        JunkCategory.developerCaches => ("", "#F59F00"),
+        JunkCategory.systemItems => ("", "#15AABF"),
+        JunkCategory.recycleBin => ("", "#ADB5BD"),
+        JunkCategory.virtualDisks => ("", "#7950F2"),
+        _ => ("", "#868E96"),
     };
 
     public static string ForFile(string name) => Path.GetExtension(name).ToLowerInvariant() switch

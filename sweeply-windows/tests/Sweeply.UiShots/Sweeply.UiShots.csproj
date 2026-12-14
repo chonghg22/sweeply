@@ -14,6 +14,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Sweeply.Connect.Wpf\Sweeply.Connect.Wpf.csproj" />
+    <!-- 화면 스타일 · 테마(초안 A · B 팔레트)는 앱 본체에 있다 -->
+    <ProjectReference Include="..\..\src\Sweeply.App\Sweeply.App.csproj" />
     <ProjectReference Include="..\..\src\Sweeply.Mcp\Sweeply.Mcp.csproj" />
   </ItemGroup>
 </Project>

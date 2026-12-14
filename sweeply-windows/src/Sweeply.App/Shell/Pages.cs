@@ -12,11 +12,12 @@ public enum NavPlacement { Top, Footer }
 /// 왼쪽 탐색의 페이지 하나.
 /// <list type="bullet">
 /// <item><c>Key</c>: 고유 이름(시험 · 스크린샷 도구가 씀)</item>
-/// <item><c>Glyph</c>: Segoe Fluent Icons 코드(예: <c>"\uE71D"</c>)</item>
-/// <item><c>Create</c>: 처음 열 때 한 번 부른다. 만든 페이지는 앱이 끝날 때까지 다시 쓴다(상태 유지).</item>
+/// <item><c>Glyph</c>: Segoe Fluent Icons 코드(예: <c>""</c>)</item>
+/// <item><c>Create</c>: 처음 열 때 한 번 부른다. 테마를 바꾸면 다시 부른다(상태는 뷰모델에 있다).</item>
 /// <item><c>Badge</c>: 탐색 항목 오른쪽 작은 글자(선택)</item>
 /// <item><c>OnShown</c>: 페이지가 보일 때마다 부른다(선택, 예: 처음 열 때 스캔 시작)</item>
 /// </list>
+/// 아래 init 속성은 사이드바 · 홈 타일 모양이다: 묶음(정리 · 관리 · 점검 · 연결), 레일의 짧은 이름, 초안 A의 기능 색, 설명.
 /// </summary>
 public sealed record PageInfo(
     string Key,
@@ -25,7 +26,23 @@ public sealed record PageInfo(
     Func<AppServices, FrameworkElement> Create,
     NavPlacement Placement = NavPlacement.Top,
     Func<AppServices, INavBadge?>? Badge = null,
-    Action<AppServices>? OnShown = null);
+    Action<AppServices>? OnShown = null)
+{
+    /// <summary>사이드바 묶음 이름(홈 · 설정은 없음)</summary>
+    public string? Group { get; init; }
+    /// <summary>다크(B) 아이콘 레일 아래 짧은 이름</summary>
+    public string Rail { get; init; } = "";
+    /// <summary>라이트(A) 타일 · 사이드바 아이콘 색</summary>
+    public string Color { get; init; } = "#4C6EF5";
+    /// <summary>홈 타일 · 빈 화면 설명</summary>
+    public string Description { get; init; } = "";
+    /// <summary>홈 타일 이름(없으면 Title)</summary>
+    public string? TileTitle { get; init; }
+    /// <summary>false면 아직 엔진이 없는 기능: '곧 나와요' 빈 화면</summary>
+    public bool Ready { get; init; } = true;
+    /// <summary>홈 타일에 나오는가</summary>
+    public bool OnHome => Group is not null;
+}
 
 /// <summary>
 /// 페이지 등록부. <b>새 페이지를 끼우려면 아래 목록의 한 줄만 바꾼다.</b>
@@ -35,14 +52,41 @@ public static class Pages
 {
     public static IReadOnlyList<PageInfo> All { get; } =
     [
-        new("scan", "\uE945", "스마트 스캔", s => new SmartScanPage(s.SmartScan, s.Links),
-            Badge: s => s.SmartScan, OnShown: s => { if (s.SmartScan.State == PageState.Idle) _ = s.SmartScan.ScanAsync(); }),
-        new("large", "\uE721", "큰 파일 찾기", s => new LargeFilesPage(s.LargeFiles),
-            OnShown: s => { if (s.LargeFiles.State == PageState.Idle) _ = s.LargeFiles.ScanAsync(); }),
-        new("apps", "\uE71D", "앱 제거", s => new AppsUninstallPage(s.AppRemoval), OnShown: s => s.LoadAppsOnce()),
-        new("ai", "\uE71B", "AI 연결", s => new AiConnectView(s.Connector)),
-        new("settings", "\uE713", "설정", s => new SettingsPage(s.Settings, s.Links), NavPlacement.Footer, Badge: s => s.Settings),
+        new("home", "", "홈", s => HomeView.Create(s), OnShown: s => { s.StartScanOnce(); s.Home.Refresh(); }) { Rail = "홈" },
+        new("scan", "", "스마트 스캔", s => new SmartScanPage(s.SmartScan, s.Links),
+            Badge: s => s.SmartScan, OnShown: s => s.StartScanOnce())
+            { Group = "정리", Rail = "스캔", Color = "#4C6EF5", Description = "안전하게 비울 것만 골라요" },
+        new("large", "", "큰 파일 찾기", s => new LargeFilesPage(s.LargeFiles),
+            OnShown: s => { if (s.LargeFiles.State == PageState.Idle) _ = s.LargeFiles.ScanAsync(); })
+            { Group = "정리", Rail = "큰 파일", Color = "#F76707", Description = "자리 차지하는 파일을 찾아요" },
+        new("apps", "", "앱 제거", s => new AppsUninstallPage(s.AppRemoval), OnShown: s => s.LoadAppsOnce())
+            { Group = "정리", Rail = "앱 제거", Color = "#D6336C", Description = "안 쓰는 앱을 깔끔하게 지워요" },
+        Soon("startup", "", "시작 프로그램", "관리", "시작", "#2F9E44", "부팅을 늦추는 앱을 꺼요", tile: "시작 프로그램 관리"),
+        Soon("tasks", "", "예약 작업", "관리", "예약", "#1C7ED6", "몰래 도는 작업을 살펴봐요"),
+        Soon("health", "", "PC 상태", "점검", "PC 상태", "#E03131", "디스크 건강 · 사용시간"),
+        Soon("bsod", "", "블루스크린 기록", "점검", "블루스크린", "#AE3EC9", "언제 왜 멈췄는지 알려 줘요"),
+        Soon("dns", "", "DNS·hosts 점검", "점검", "DNS", "#1098AD", "인터넷 설정이 바뀌었는지 봐요"),
+        Soon("sysinfo", "", "시스템 정보", "점검", "시스템", "#495057", "CPU · 메모리 · 그래픽카드"),
+        new("ai", "", "AI 연결", s => new AiConnectView(s.Connector))
+            { Group = "연결", Rail = "AI", Color = "#F59F00", Description = "Claude에게 PC 관리를 맡겨요" },
+        new("settings", "", "설정", s => new SettingsPage(s.Settings, s.Links), NavPlacement.Footer, Badge: s => s.Settings) { Rail = "설정", Color = "#495057" },
     ];
 
+    /// <summary>사이드바 묶음 순서</summary>
+    public static IReadOnlyList<string> Groups { get; } = ["정리", "관리", "점검", "연결"];
+
     public static PageInfo Get(string key) => All.First(p => p.Key == key);
+
+    public static bool Exists(string key) => All.Any(p => p.Key == key);
+
+    /// <summary>엔진이 아직 없는 기능: 홈 타일 · 사이드바 항목만 있고 화면은 '곧 나와요'</summary>
+    private static PageInfo Soon(string key, string glyph, string title, string group, string rail, string color, string description, string? tile = null)
+    {
+        PageInfo? self = null;
+        self = new PageInfo(key, glyph, title, _ => new ComingSoonPage(self!))
+        {
+            Group = group, Rail = rail, Color = color, Description = description, TileTitle = tile, Ready = false,
+        };
+        return self;
+    }
 }

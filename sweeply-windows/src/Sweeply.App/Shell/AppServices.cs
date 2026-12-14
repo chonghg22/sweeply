@@ -13,6 +13,7 @@ public sealed class AppServices
     private SmartScanViewModel? _scan;
     private LargeFilesViewModel? _large;
     private SettingsViewModel? _settings;
+    private HomeViewModel? _home;
     private UninstallViewModel? _appRemoval;
     private Task? _loadApps;
     private IUninstallEngine? _uninstall;
@@ -32,6 +33,20 @@ public sealed class AppServices
     {
         get => _connector ??= new McpConnector(ConnectPaths.Current, Path.Combine(AppContext.BaseDirectory, "sweeply-mcp.exe"));
         init => _connector = value;
+    }
+
+    /// <summary>시스템 드라이브 공간(홈 · 사이드바 디스크 카드)</summary>
+    public IDiskInfo Disk { get; init; } = new SystemDisk();
+
+    /// <summary>다른 페이지로 가기(창이 채운다. 홈 타일 · 단추가 쓴다)</summary>
+    public Action<string> Navigate { get; set; } = _ => { };
+
+    public HomeViewModel Home => _home ??= new HomeViewModel(SmartScan, Disk);
+
+    /// <summary>스마트 스캔을 아직 안 했으면 시작한다(읽기만 한다)</summary>
+    public void StartScanOnce()
+    {
+        if (SmartScan.State == PageState.Idle) _ = SmartScan.ScanAsync();
     }
 
     public UninstallViewModel AppRemoval => _appRemoval ??= new UninstallViewModel(Uninstall);

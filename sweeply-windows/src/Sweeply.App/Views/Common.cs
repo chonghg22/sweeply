@@ -76,7 +76,7 @@ internal static class Common
 
     /// <summary>빈 상태(정리할 것이 없음 등)</summary>
     public static Border Empty(string title, string message, string glyph = "\uE73E") =>
-        Card(Row(Glyph(glyph, 28, "AccentTextFillColorPrimaryBrush").M(4, 0, 8, 0),
+        Card(Row(Glyph(glyph, 28, "Sw.Accent").M(4, 0, 8, 0),
             V(T(title, "Subtitle"), T(message, "Body").Fg("TextFillColorSecondaryBrush").M(0, 6, 0, 0)), null), new Thickness(24, 22, 24, 22));
 
     public static Border Failed(string? error) =>
@@ -94,8 +94,8 @@ internal static class Common
         buttons.Children.Add(primary);
         Grid.SetColumn(secondary, 2);
         buttons.Children.Add(secondary);
-        var footer = new Border { Child = buttons, CornerRadius = new CornerRadius(0, 0, 8, 8), BorderThickness = new Thickness(0, 1, 0, 0) }
-            .Bg("SolidBackgroundFillColorBaseBrush").Also(b => b.SetResourceReference(Border.BorderBrushProperty, "CardStrokeColorDefaultBrush"));
+        var footer = new Border { Child = buttons, CornerRadius = new CornerRadius(0, 0, 16, 16), BorderThickness = new Thickness(0, 1, 0, 0) }
+            .Bg("Sw.Surface2").Also(b => b.SetResourceReference(Border.BorderBrushProperty, "Sw.Line"));
         var scroll = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 640 };
         var grid = new DockPanel();
         DockPanel.SetDock(footer, Dock.Bottom);
@@ -104,27 +104,19 @@ internal static class Common
         return new Border
         {
             Width = width,
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(16),
             BorderThickness = new Thickness(1),
             Child = grid,
             Effect = new DropShadowEffect { BlurRadius = 32, ShadowDepth = 8, Opacity = 0.3 },
-        }.Bg("SolidBackgroundFillColorTertiaryBrush").Also(b => b.SetResourceReference(Border.BorderBrushProperty, "SurfaceStrokeColorDefaultBrush"));
+        }.Bg("Sw.Surface").Also(b => b.SetResourceReference(Border.BorderBrushProperty, "Sw.CardBorder"));
     }
 
     /// <summary>표 테두리 상자</summary>
-    public static Border TableBox(UIElement child) =>
-        new Border { Child = child, CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1) }
-            .Bg("CardBackgroundFillColorDefaultBrush").Also(b => b.SetResourceReference(Border.BorderBrushProperty, "CardStrokeColorDefaultBrush"));
+    public static Border TableBox(UIElement child) => new Border { Child = child, Style = S("Card"), Padding = new Thickness(0), Margin = new Thickness(0) };
 }
 
-/// <summary>다른 작업이 채울 페이지의 자리</summary>
-public sealed class PlaceholderPage : UserControl
+/// <summary>테마를 바꿔 페이지를 새로 만들 때 옛 페이지가 뷰모델 구독을 끊는다</summary>
+public interface IDetachable
 {
-    public PlaceholderPage(string title, string message)
-    {
-        var page = new StackPanel { Margin = new Thickness(36, 28, 36, 24) };
-        page.Children.Add(Header(title, "준비 중이에요"));
-        page.Children.Add(Common.Empty("곧 들어와요", message, "\uE823"));
-        Content = Scroll(page);
-    }
+    void Detach();
 }

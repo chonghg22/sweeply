@@ -4,7 +4,7 @@ using Sweeply.App.Shell;
 namespace Sweeply.App;
 
 /// <summary>
-/// Sweeply 앱. 인자(선택): <c>--theme light|dark</c>(기본은 Windows 설정을 따름), <c>--page scan|large|apps|ai|settings</c>.
+/// Sweeply 앱. 인자(선택): <c>--theme light|dark</c>(기본은 Windows 설정을 따름), <c>--page home|scan|large|apps|ai|settings|…</c>(Pages.All의 Key).
 /// 경로를 받는 인자는 없다.
 /// </summary>
 public partial class App : Application
@@ -24,7 +24,7 @@ public partial class App : Application
             args.SetObserved();
         };
         Configure(this, Arg(e.Args, "--theme"));
-        var page = Arg(e.Args, "--page") is { } p && Pages.All.Any(x => x.Key == p) ? p : "scan";
+        var page = Arg(e.Args, "--page") is { } p && Pages.Exists(p) ? p : "home";
 #if SWEEPLY_PREVIEW_FIXTURE
         InstalledPreview.Start(this, Arg(e.Args, "--fixture-id"), page);
 #else
@@ -50,17 +50,11 @@ public partial class App : Application
             "Sweeply", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
-    /// <summary>Fluent 테마와 공용 스타일을 건다(스크린샷 도구도 같은 것을 쓴다).</summary>
-    public static void Configure(Application app, string? theme)
-    {
-        app.ThemeMode = theme switch
-        {
-            "light" => ThemeMode.Light,
-            "dark" => ThemeMode.Dark,
-            _ => ThemeMode.System,
-        };
-        app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/Sweeply;component/Styles.xaml") });
-    }
+    /// <summary>
+    /// 테마(Fluent + 초안 A · B 팔레트)와 공용 스타일을 건다(스크린샷 도구 · 시험도 같은 것을 쓴다).
+    /// <paramref name="theme"/>가 light · dark면 그것으로 고정하고, 없으면 저장된 설정(기본: Windows 앱 모드)을 따른다.
+    /// </summary>
+    public static void Configure(Application app, string? theme) => Theme.Initialize(app, theme);
 
     private static string? Arg(string[] args, string name)
     {

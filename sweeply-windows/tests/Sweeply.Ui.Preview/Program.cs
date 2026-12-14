@@ -28,9 +28,7 @@ public static class Program
         double height = Arg(args, "--height") is { } h ? double.Parse(h) : 1000;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         if (output is not null) RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
-#pragma warning disable WPF0001
-        app.ThemeMode = theme == "dark" ? ThemeMode.Dark : ThemeMode.Light;
-#pragma warning restore WPF0001
+        Sweeply.App.App.Configure(app, theme == "dark" ? "dark" : "light");
         int code = 0;
         FakeApp? fake = null;
         app.Startup += async (_, _) =>
