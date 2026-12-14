@@ -13,6 +13,10 @@
     <Product>Sweeply 관리자 도우미</Product>
   </PropertyGroup>
   <ItemGroup>
+    <!-- 정적 가져오기 DLL도 System32에서만 찾는다(사용자 쓰기 폴더의 DLL 심기 방지). 지연 로드는 쓰지 않는다. -->
+    <LinkerArg Include="/DEPENDENTLOADFLAG:0x800" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\Sweeply.Core\Sweeply.Core.csproj" />
   </ItemGroup>
 </Project>

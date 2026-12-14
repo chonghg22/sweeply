@@ -28,11 +28,19 @@ public sealed partial class LaunchedProcess : IDisposable
     /// <summary>
     /// <paramref name="exe"/>를 셸 없이 띄운다. <paramref name="arguments"/>는 명령 줄 뒷부분 그대로(실행 파일이 직접 해석한다).
     /// </summary>
-    public static LaunchedProcess Start(string exe, string arguments)
+    public static LaunchedProcess Start(string exe, string arguments) => Start(exe, arguments, null, null);
+
+    /// <summary>
+    /// 환경 블록(<see cref="Elevation.ChildEnvironment.ToBlock"/>)과 현재 디렉터리를 고정해 띄운다(관리자 도우미가 쓰는 길).
+    /// 둘 다 null이면 이 프로세스의 환경과 exe 폴더를 쓴다.
+    /// </summary>
+    public static LaunchedProcess Start(string exe, string arguments, string? environmentBlock, string? currentDirectory)
     {
         CheckExecutable(exe);
         string cmdLine = "\"" + exe + "\"" + (arguments.Length > 0 ? " " + arguments : "");
-        string? dir = Path.GetDirectoryName(exe);
+        string? dir = currentDirectory ?? Path.GetDirectoryName(exe);
+        if (environmentBlock is not null && !environmentBlock.EndsWith("\0\0", StringComparison.Ordinal))
+            throw new ArgumentException("환경 블록 꼴이 아님", nameof(environmentBlock));
         var si = new STARTUPINFOW { cb = Marshal.SizeOf<STARTUPINFOW>() };
         var chars = (cmdLine + "\0").ToCharArray();
         bool ok;
@@ -40,8 +48,9 @@ public sealed partial class LaunchedProcess : IDisposable
         unsafe
         {
             fixed (char* p = chars)
+            fixed (char* env = environmentBlock)
                 ok = CreateProcessW(exe, p, 0, 0, false, CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | CREATE_NEW_PROCESS_GROUP,
-                    0, dir, ref si, out pi);
+                    (nint)env, dir, ref si, out pi);
         }
         if (!ok) throw new Win32Exception(Marshal.GetLastPInvokeError());
         nint job = CreateJobObjectW(0, null);

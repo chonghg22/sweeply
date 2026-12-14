@@ -42,6 +42,10 @@ public sealed record MachineUninstallCommand(string Executable, string Arguments
         {
             var code = AppInventory.ProductCodeOf(rec.KeyName, raw);
             if (code is null) return (null, "Windows Installer 앱인데 제품 코드(GUID)를 찾을 수 없음");
+            // 키 이름이 GUID가 아니면 명령의 GUID가 정말 이 앱의 것인지 Windows Installer에 이름을 물어 확인한다(다른 제품 제거 방지)
+            if (AppInventory.ProductCodeOf(rec.KeyName, null) is null
+                && !string.Equals(policy.MsiProductName(code)?.Trim(), rec.DisplayName?.Trim(), StringComparison.Ordinal))
+                return (null, "제거 명령의 제품 코드가 이 앱의 Windows Installer 제품과 맞지 않음");
             string args = "/x " + code;
             return (new MachineUninstallCommand(policy.MsiExec, args, $"\"{policy.MsiExec}\" {args}", Quiet: false, Msi: true), null);
         }
@@ -61,6 +65,8 @@ public sealed record MachineUninstallCommand(string Executable, string Arguments
         if (!policy.FileExists(exe)) return (null, "제거 프로그램 파일이 없음");
         if (!policy.IsAllowedLocation(exe, rec.InstallLocation))
             return (null, "제거 프로그램이 Program Files · 설치 폴더 같은 정해진 곳에 있지 않음(관리자 권한으로 실행하지 않음)");
+        if (policy.UserArgumentPath(rest!) is { } userPath)
+            return (null, $"인자에 사용자가 바꿀 수 있는 위치의 경로가 있어 관리자 권한으로 실행하지 않음({userPath})");
         if (policy.WritableByNonAdmin(exe) is { } writable) return (null, writable);
         return (new MachineUninstallCommand(exe, rest!, rest!.Length > 0 ? $"\"{exe}\" {rest}" : $"\"{exe}\"", quiet, Msi: false), null);
     }
@@ -69,7 +75,10 @@ public sealed record MachineUninstallCommand(string Executable, string Arguments
     [
         "cmd.exe", "cmd", "rundll32.exe", "rundll32", "powershell.exe", "powershell", "pwsh.exe", "pwsh", "wscript.exe", "cscript.exe",
         "mshta.exe", "regsvr32.exe", "conhost.exe", "explorer.exe", "msbuild.exe", "installutil.exe", "regasm.exe", "regsvcs.exe",
-        "forfiles.exe", "wmic.exe", "bash.exe", "wsl.exe",
+        "forfiles.exe", "wmic.exe", "bash.exe", "wsl.exe", "wslhost.exe", "node.exe", "python.exe", "pythonw.exe", "py.exe", "pyw.exe",
+        "java.exe", "javaw.exe", "perl.exe", "ruby.exe", "rubyw.exe", "php.exe", "autohotkey.exe", "autohotkey64.exe", "autohotkeyu64.exe",
+        "autohotkeyu32.exe", "autoit3.exe", "autoit3_x64.exe", "tclsh.exe", "wish.exe", "lua.exe", "deno.exe", "bun.exe", "dotnet.exe",
+        "msiexec.exe", "hh.exe", "control.exe", "certutil.exe", "bitsadmin.exe", "schtasks.exe", "sc.exe", "reg.exe", "regedit.exe",
     ];
 
     /// <summary><c>CommandLineToArgvW</c>의 첫 인자 규칙으로 (첫 토큰, 나머지)를 나눈다. 따옴표가 닫히지 않거나 토큰 안에 따옴표가 있으면 오류.</summary>
@@ -130,8 +139,29 @@ public sealed record MachineUninstallPolicy
     /// <summary>제거 프로그램이 있어도 되는 곳(설치 폴더는 따로 확인)</summary>
     public required IReadOnlyList<string> TrustedRoots { get; init; }
     public Func<string, bool> FileExists { get; init; } = File.Exists;
-    /// <summary>관리자 아닌 사용자가 바꿀 수 있으면 이유, 아니면 null</summary>
+    /// <summary>관리자 아닌 사용자가 바꿀 수 있으면 이유, 아니면 null(exe와 경로의 모든 상위 폴더, 핸들로 검사)</summary>
     public Func<string, string?> WritableByNonAdmin { get; init; } = ExeAcl.WritableByNonAdmin;
+    /// <summary>실행 직전 exe 고정(핸들 + 검사). 시험은 권한 검사만 끈 같은 고정을 쓴다.</summary>
+    public Func<string, (PinnedExecutable? Pin, string? Error)> Pin { get; init; } = p => PinnedExecutable.Open(p, checkAcl: true);
+    /// <summary>제거 프로그램에 줄 TEMP 폴더(관리자 · SYSTEM만 쓸 수 있는 곳). 만들 수 없으면 null.</summary>
+    public Func<string?> ChildTemp { get; init; } = AdminFolders.UninstallTemp;
+    /// <summary>MSI 제품 이름(<c>MsiGetProductInfo</c>). 등록되지 않았으면 null.</summary>
+    public Func<string, string?> MsiProductName { get; init; } = Msi.ProductName;
+    /// <summary>사용자가 쓸 수 있는 곳(인자에 이 아래 경로가 있으면 거부): 사용자 폴더 · 임시 폴더</summary>
+    public IReadOnlyList<string> UserWritableRoots { get; init; } = [];
+
+    /// <summary>인자 안에 사용자가 쓸 수 있는 곳의 절대 경로가 있으면 그 경로</summary>
+    public string? UserArgumentPath(string arguments)
+    {
+        foreach (var root in UserWritableRoots)
+        {
+            if (root.Length <= 3) continue;
+            string r = root.TrimEnd('\\');
+            int i = arguments.IndexOf(r, StringComparison.OrdinalIgnoreCase);
+            if (i >= 0 && (i + r.Length == arguments.Length || arguments[i + r.Length] is '\\' or '"' or ' ' or '/')) return r;
+        }
+        return null;
+    }
     /// <summary>설치 폴더로 받아 주지 않는 곳(드라이브 루트 · Windows · 사용자 폴더 루트 …)</summary>
     public IReadOnlyList<string> NeverInstallRoots { get; init; } = [];
 
@@ -173,62 +203,36 @@ public sealed record MachineUninstallPolicy
             Variables = vars.Where(kv => kv.Value.Length > 0).ToDictionary(StringComparer.OrdinalIgnoreCase),
             TrustedRoots = new[] { pf, pf86, Path.Combine(pd, "Package Cache"), Path.Combine(windows, "Installer") }.Where(p => p.Length > 3).ToList(),
             NeverInstallRoots = new[] { windows, users, pd, Path.GetTempPath() }.Where(p => p.Length > 3).ToList(),
+            UserWritableRoots = new[] { users, Path.GetTempPath(), Path.Combine(windows, "Temp") }.Where(p => p.Length > 3).ToList(),
         };
     }
 }
 
-/// <summary>실행 파일과 그 폴더를 관리자 아닌 사용자가 바꿀 수 있는지(소유자 · DACL 읽기만).</summary>
+/// <summary>실행 파일과 경로의 모든 상위 폴더를 관리자 아닌 사용자가 바꿀 수 있는지(핸들로 고정해서 읽기만, <see cref="PinnedExecutable"/>).</summary>
 public static class ExeAcl
 {
-    private static readonly HashSet<string> TrustedSids = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "S-1-5-18",      // SYSTEM
-        "S-1-5-32-544",  // Administrators
-        "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464", // TrustedInstaller
-    };
-
-    private const FileSystemRights WriteMask = FileSystemRights.WriteData | FileSystemRights.AppendData | FileSystemRights.WriteExtendedAttributes
-        | FileSystemRights.WriteAttributes | FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles
-        | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
-    private const int GenericWrite = 0x40000000, GenericAll = 0x10000000;
-
     public static string? WritableByNonAdmin(string exe)
+    {
+        var (pin, error) = PinnedExecutable.Open(exe, checkAcl: true);
+        pin?.Dispose();
+        return error;
+    }
+}
+
+/// <summary>Windows Installer 제품 정보(읽기만)</summary>
+public static partial class Msi
+{
+    public static unsafe string? ProductName(string productCode)
     {
         try
         {
-            if (Check(new FileInfo(exe).GetAccessControl(), "제거 프로그램 파일") is { } f) return f;
-            var dir = Path.GetDirectoryName(exe);
-            if (dir is null) return "제거 프로그램 폴더를 확인할 수 없음";
-            return Check(new DirectoryInfo(dir).GetAccessControl(), "제거 프로그램 폴더");
+            char* buf = stackalloc char[512];
+            int len = 512;
+            return MsiGetProductInfoW(productCode, "ProductName", buf, ref len) == 0 ? new string(buf, 0, len) : null;
         }
-        catch (Exception e) when (e is UnauthorizedAccessException or IOException or InvalidOperationException or PrivilegeNotHeldException)
-        {
-            return "제거 프로그램의 권한을 확인할 수 없음";
-        }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { return null; }
     }
 
-    private static string SidName(SecurityIdentifier sid) => sid.Value switch
-    {
-        "S-1-1-0" => "Everyone",
-        "S-1-5-11" => "Authenticated Users",
-        "S-1-5-32-545" => "Users",
-        "S-1-5-4" => "INTERACTIVE",
-        _ => sid.Value == WindowsIdentity.GetCurrent().User?.Value ? "지금 사용자" : sid.Value,
-    };
-
-    private static string? Check(FileSystemSecurity sec, string what)
-    {
-        if (sec.GetOwner(typeof(SecurityIdentifier)) is not SecurityIdentifier owner || !TrustedSids.Contains(owner.Value))
-            return $"{what}의 소유자가 관리자 · 시스템이 아니라 관리자 권한으로 실행하지 않음";
-        foreach (FileSystemAccessRule rule in sec.GetAccessRules(true, true, typeof(SecurityIdentifier)))
-        {
-            if (rule.AccessControlType != AccessControlType.Allow) continue;
-            if ((rule.PropagationFlags & PropagationFlags.InheritOnly) != 0) continue;
-            if (rule.IdentityReference is not SecurityIdentifier sid || TrustedSids.Contains(sid.Value)) continue;
-            int rights = (int)rule.FileSystemRights;
-            if ((rule.FileSystemRights & WriteMask) != 0 || (rights & (GenericWrite | GenericAll)) != 0)
-                return $"{what}을(를) 관리자 아닌 사용자({SidName(sid)})도 바꿀 수 있어 관리자 권한으로 실행하지 않음";
-        }
-        return null;
-    }
+    [System.Runtime.InteropServices.LibraryImport("msi.dll", StringMarshalling = System.Runtime.InteropServices.StringMarshalling.Utf16)]
+    private static unsafe partial uint MsiGetProductInfoW(string product, string property, char* value, ref int len);
 }

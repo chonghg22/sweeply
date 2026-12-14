@@ -27,6 +27,12 @@ public static partial class HelperLauncher
         if (!ArgsPattern().IsMatch(args)) throw new ArgumentException("도우미 인자 꼴이 아님", nameof(args));
         string exe = HelperPath;
         if (!Path.IsPathFullyQualified(exe) || !File.Exists(exe)) throw new FileNotFoundException("관리자 도우미가 앱 옆에 없음", exe);
+        // UAC 창이 뜨고 도우미가 시작될 때까지 도우미 파일과 폴더를 핸들로 고정한다(그사이 바꿔치기 · 이름 바꾸기 불가, 정션 거부).
+        // 사용자 폴더라 권한 검사는 하지 않는다 — 같은 사용자 권한의 공격자가 미리 바꿔 둔 경우는 막지 못한다(README 안전 절).
+        var (pin, pinError) = PinnedExecutable.Open(exe, checkAcl: false);
+        if (pin is null) throw new FileNotFoundException("관리자 도우미를 고정할 수 없음: " + pinError, exe);
+        using var pinned = pin;
+        exe = pin.FinalPath;
         var info = new SHELLEXECUTEINFOW
         {
             cbSize = Marshal.SizeOf<SHELLEXECUTEINFOW>(),

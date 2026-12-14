@@ -26,6 +26,13 @@ if (Arg(args, "--argv-out") is { } argvOut)
     if (!argvOut.Contains("sweeply-tests-", StringComparison.OrdinalIgnoreCase)) return 2;
     File.WriteAllLines(argvOut, [Environment.CommandLine, .. args]);
 }
+if (Arg(args, "--env-out") is { } envOut)
+{
+    if (!envOut.Contains("sweeply-tests-", StringComparison.OrdinalIgnoreCase)) return 2;
+    var lines = new List<string> { "CWD=" + Environment.CurrentDirectory };
+    foreach (System.Collections.DictionaryEntry e in Environment.GetEnvironmentVariables()) lines.Add($"{e.Key}={e.Value}");
+    File.WriteAllLines(envOut, lines);
+}
 
 if (args.Contains("--relaunch"))
 {

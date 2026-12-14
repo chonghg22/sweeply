@@ -33,6 +33,10 @@ public static class ServiceRegistry
                 {
                     using var k = services.OpenSubKey(name);
                     if (k?.GetValue("ImagePath") is string image && Normalize(image) is { } path) list.Add(new ServiceImage(name, path));
+                    // svchost 서비스는 실제 코드가 Parameters\ServiceDll(또는 키 바로 아래 ServiceDll)에 있다
+                    using var parameters = k?.OpenSubKey("Parameters");
+                    foreach (var dll in new[] { parameters?.GetValue("ServiceDll"), k?.GetValue("ServiceDll") })
+                        if (dll is string d && Normalize(d) is { } dp) list.Add(new ServiceImage(name, dp));
                 }
                 catch (Exception e) when (e is System.Security.SecurityException or UnauthorizedAccessException or IOException) { }
             }
@@ -51,6 +55,7 @@ public static class ServiceRegistry
             s = end > 1 ? s[1..end] : s.Trim('"');
         }
         if (s.StartsWith(@"\??\", StringComparison.Ordinal)) s = s[4..];
+        else if (s.StartsWith(@"\\?\", StringComparison.Ordinal) || s.StartsWith(@"\\.\", StringComparison.Ordinal)) s = s[4..];
         string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         if (s.StartsWith(@"\SystemRoot\", StringComparison.OrdinalIgnoreCase)) s = Path.Combine(windows, s[@"\SystemRoot\".Length..]);
         else if (s.StartsWith(@"system32\", StringComparison.OrdinalIgnoreCase)) s = Path.Combine(windows, s);

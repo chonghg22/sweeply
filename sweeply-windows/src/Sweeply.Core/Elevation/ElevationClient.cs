@@ -239,7 +239,8 @@ public static class ElevatedHost
         if (args.Length != 4 || args[0] != "--pipe" || args[2] != "--parent"
             || !ElevationWire.IsValidPipeName(args[1]) || !int.TryParse(args[3], out int parent) || parent <= 4)
             return 2;
-        using var pipe = new NamedPipeClientStream(".", args[1], PipeDirection.InOut, PipeOptions.Asynchronous);
+        using var pipe = new NamedPipeClientStream(".", args[1], PipeDirection.InOut, PipeOptions.Asynchronous,
+            System.Security.Principal.TokenImpersonationLevel.Identification);
         try
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancel);

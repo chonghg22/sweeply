@@ -57,7 +57,15 @@ public sealed partial class ElevatedService
         foreach (var id in request.ItemIds)
             if (id is null || !LeftoverScanner.IdPattern().IsMatch(id)) return Reject("항목 ID가 아닌 값이 들어 있음(경로 등은 받지 않음)");
 
-        var scanner = new LeftoverScanner(_env, _inventory);
+        // Win32 앱은 키 이름이 있어야 "사라졌는지" 판정할 수 있다(없으면 무조건 '제거됨'이 되는 길을 막는다)
+        if (request.App.Source != AppSource.msix && request.App.KeyName is null) return Reject("앱의 레지스트리 키 이름이 없음");
+        if (request.App.Source == AppSource.msix && request.App.PackageFamilyName is null) return Reject("스토어 앱의 패키지 이름이 없음");
+        var inventory = (_inventory ?? (() => AppInventory.Scan(_env.Registry, includeMsix: _env.Registry.IsReal)))();
+        if (!request.BrokenApp && inventory.Apps.Any(a => string.Equals(a.Name, request.App.Name, StringComparison.Ordinal)
+                                                         && string.Equals(a.Publisher ?? "", request.App.Publisher ?? "", StringComparison.Ordinal)))
+            return Reject("같은 이름 · 게시자의 앱이 아직 설치돼 있어 정리하지 않음");
+
+        var scanner = new LeftoverScanner(_env, () => inventory);
         var fresh = scanner.Scan(request.App, new LeftoverScanner.Options
         {
             IncludeUser = false, IncludeAdmin = true, Measure = false, BrokenApp = request.BrokenApp,
@@ -88,14 +96,22 @@ public sealed partial class ElevatedService
     {
         var (command, bad) = Prepare(request, expectedSession);
         if (command is null) return Reject(bad ?? "제거 명령을 만들 수 없음");
+        // 실행할 exe와 경로의 모든 상위 폴더를 핸들로 고정하고(이름 바꾸기 · 쓰기 · 지우기 불가) 그 핸들로 권한을 다시 검사한 뒤,
+        // 핸들의 최종 경로로 실행한다. 환경은 최소 · 고정 블록(시스템 PATH · 관리자 전용 TEMP), 현재 디렉터리는 고정한 exe 폴더.
+        var (pin, pinError) = _policy.Pin(command.Executable);
+        if (pin is null) return Reject(pinError ?? "제거 프로그램을 고정할 수 없음");
         LaunchedProcess process;
-        try
+        using (pin)
         {
-            process = LaunchedProcess.Start(command.Executable, command.Arguments);
-        }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or FileNotFoundException or ArgumentException)
-        {
-            return Reject($"제거 프로그램을 실행하지 못함: {e.Message}");
+            if (_policy.ChildTemp() is not { } temp) return Reject("제거 프로그램에 줄 관리자 전용 임시 폴더를 만들 수 없음");
+            try
+            {
+                process = LaunchedProcess.Start(pin.FinalPath, command.Arguments, ChildEnvironment.ToBlock(ChildEnvironment.Build(temp)), pin.Directory);
+            }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or FileNotFoundException or ArgumentException)
+            {
+                return Reject($"제거 프로그램을 실행하지 못함: {e.Message}");
+            }
         }
         using (process)
         {

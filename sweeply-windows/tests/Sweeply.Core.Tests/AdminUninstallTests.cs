@@ -24,6 +24,8 @@ public class MachineUninstallCommandTests
         TrustedRoots = [Pf],
         FileExists = p => p.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && !p.Contains("missing", StringComparison.OrdinalIgnoreCase),
         WritableByNonAdmin = acl ?? (_ => null),
+        MsiProductName = code => code == Code ? "Lumen" : "Other Product",
+        UserWritableRoots = [@"C:\Users", @"C:\Windows\Temp"],
     };
 
     private static UninstallRecord Rec(string? cmd, int msi = 0, string key = "Lumen", string? quiet = null, string? install = null) => new()

@@ -184,6 +184,10 @@ public sealed class FakeApp : IDisposable
         TrustedRoots = [Path.GetDirectoryName(uninstaller)!],
         WritableByNonAdmin = _ => null,
         NeverInstallRoots = [],
+        UserWritableRoots = [],
+        // 같은 핸들 고정(바꿔치기 방지)은 그대로, 권한 검사만 끈다(임시 폴더는 사용자 소유)
+        Pin = p => Sweeply.Core.Elevation.PinnedExecutable.Open(p, checkAcl: false),
+        ChildTemp = () => Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "sweeply-tests-child-temp")).FullName,
     };
 
     /// <summary>가짜 제거 프로그램 대신 직접 "제거"(본체 파일 + Uninstall 키)</summary>
