@@ -11,6 +11,7 @@ namespace Sweeply.Core.Elevation;
 /// <item>항목 ID는 <c>[frs]:[0-9a-f]{16}</c> 꼴만, 최대 500개. 경로는 받지 않는다.</item>
 /// <item>도우미가 관리자 영역을 <b>다시 찾고</b>(이 PC의 실제 위치 · 실제 앱 목록), 앱이 아직 설치돼 있으면 거부한다.</item>
 /// <item>다시 찾은 결과에 같은 ID로 있는 관리자 항목만 <see cref="Cleaner.CleanLeftovers"/>(같은 PathGuard · .reg 백업 · 휴지통 규칙)로 정리한다.</item>
+/// <item>제거(<c>op: uninstall</c>): 앱 정보만 받고, HKLM Uninstall 키를 다시 읽어 명령을 직접 만든다(<see cref="MachineUninstallCommand"/>).</item>
 /// </list>
 /// </summary>
 public sealed partial class ElevatedService
@@ -18,32 +19,59 @@ public sealed partial class ElevatedService
     private readonly LeftoverEnvironment _env;
     private readonly Func<AppInventoryResult>? _inventory;
     private readonly ITrasher? _trasher;
+    private readonly MachineUninstallPolicy _policy;
 
     public ElevatedService(LeftoverEnvironment env) : this(env, null, null) { }
 
-    internal ElevatedService(LeftoverEnvironment env, Func<AppInventoryResult>? inventory, ITrasher? trasher)
+    internal ElevatedService(LeftoverEnvironment env, Func<AppInventoryResult>? inventory, ITrasher? trasher, MachineUninstallPolicy? policy = null)
     {
         _env = env;
         _inventory = inventory;
         _trasher = trasher;
+        _policy = policy ?? MachineUninstallPolicy.Machine;
     }
 
     public const int MaxItems = 500;
 
+    /// <summary>요청 공통 검사(버전 · 세션 · 앱 정보 꼴 · 할 일 종류). 문제없으면 null.</summary>
+    private static string? CheckCommon(ElevationRequest? request, string expectedSession, string op)
+    {
+        if (request is null) return "요청을 읽을 수 없음";
+        if (request.Version != ElevationWire.Version) return "요청 버전이 다름";
+        if (!string.Equals(request.Session, expectedSession, StringComparison.Ordinal)) return "세션 값이 맞지 않음(다른 연결의 요청)";
+        if (!string.Equals(request.Op, op, StringComparison.Ordinal)) return "요청 종류가 올바르지 않음";
+        return Validate(request.App);
+    }
+
+    /// <summary>요청 종류에 따라 처리한다(도우미 본체가 부른다). 제거는 <paramref name="started"/>로 실행 직후 답을 한 번 더 보낸다.</summary>
+    public ElevationReply Dispatch(ElevationRequest? request, string expectedSession, Action<ElevationReply>? started = null,
+        CancellationToken stopWaiting = default) =>
+        request?.Op == ElevationOps.Uninstall ? Uninstall(request, expectedSession, started, stopWaiting) : Handle(request, expectedSession);
+
+    /// <summary>clean: 관리자 영역 남은 흔적을 다시 찾고, 다시 찾은 결과에 같은 ID로 있는 관리자 항목만 정리한다.</summary>
     public ElevationReply Handle(ElevationRequest? request, string expectedSession)
     {
-        if (request is null) return Reject("요청을 읽을 수 없음");
-        if (request.Version != ElevationWire.Version) return Reject("요청 버전이 다름");
-        if (!string.Equals(request.Session, expectedSession, StringComparison.Ordinal)) return Reject("세션 값이 맞지 않음(다른 연결의 요청)");
-        if (Validate(request.App) is { } bad) return Reject(bad);
-        if (request.ItemIds is null || request.ItemIds.Count == 0) return Reject("고른 항목이 없음");
+        if (CheckCommon(request, expectedSession, ElevationOps.Clean) is { } bad) return Reject(bad);
+        if (request!.ItemIds is null || request.ItemIds.Count == 0) return Reject("고른 항목이 없음");
         if (request.ItemIds.Count > MaxItems) return Reject("고른 항목이 너무 많음");
         foreach (var id in request.ItemIds)
             if (id is null || !LeftoverScanner.IdPattern().IsMatch(id)) return Reject("항목 ID가 아닌 값이 들어 있음(경로 등은 받지 않음)");
 
-        var scanner = new LeftoverScanner(_env, _inventory);
-        var fresh = scanner.Scan(request.App, new LeftoverScanner.Options { IncludeUser = false, IncludeAdmin = true, Measure = false });
-        if (fresh.Verdict != RemovalVerdict.removed) return Reject("앱이 아직 설치돼 있어 정리하지 않음");
+        // Win32 앱은 키 이름이 있어야 "사라졌는지" 판정할 수 있다(없으면 무조건 '제거됨'이 되는 길을 막는다)
+        if (request.App.Source != AppSource.msix && request.App.KeyName is null) return Reject("앱의 레지스트리 키 이름이 없음");
+        if (request.App.Source == AppSource.msix && request.App.PackageFamilyName is null) return Reject("스토어 앱의 패키지 이름이 없음");
+        var inventory = (_inventory ?? (() => AppInventory.Scan(_env.Registry, includeMsix: _env.Registry.IsReal)))();
+        if (!request.BrokenApp && inventory.Apps.Any(a => string.Equals(a.Name, request.App.Name, StringComparison.Ordinal)
+                                                         && string.Equals(a.Publisher ?? "", request.App.Publisher ?? "", StringComparison.Ordinal)))
+            return Reject("같은 이름 · 게시자의 앱이 아직 설치돼 있어 정리하지 않음");
+
+        var scanner = new LeftoverScanner(_env, () => inventory);
+        var fresh = scanner.Scan(request.App, new LeftoverScanner.Options
+        {
+            IncludeUser = false, IncludeAdmin = true, Measure = false, BrokenApp = request.BrokenApp,
+        });
+        // 고장 난 앱의 예외는 도우미가 그 앱 키의 제거 프로그램 파일이 없음을 다시 확인한 경우에만(CleanableAsBroken)
+        if (!fresh.CanClean) return Reject("앱이 아직 설치돼 있어 정리하지 않음");
         var ids = request.ItemIds.ToHashSet(StringComparer.Ordinal);
         if (!ids.Any(id => fresh.Item(id) is { RequiresAdmin: true }))
             return Reject("다시 찾은 관리자 항목 중에 고른 ID가 없음");
@@ -57,6 +85,76 @@ public sealed partial class ElevatedService
             BackupPath = report.BackupPath,
             PermanentlyDeleted = report.PermanentlyDeleted.ToList(),
         };
+    }
+
+    /// <summary>
+    /// uninstall: 모든 사용자 설치 앱의 Uninstall 키를 그 자리에서 다시 읽고, 요청의 이름 · 게시자와 같을 때만
+    /// <see cref="MachineUninstallCommand.Build"/>로 명령을 만들어 셸 없이(<see cref="LaunchedProcess"/>, Job) 실행하고 자식까지 기다린다.
+    /// </summary>
+    public ElevationReply Uninstall(ElevationRequest? request, string expectedSession, Action<ElevationReply>? started = null,
+        CancellationToken stopWaiting = default)
+    {
+        var (command, bad) = Prepare(request, expectedSession);
+        if (command is null) return Reject(bad ?? "제거 명령을 만들 수 없음");
+        // 실행할 exe와 경로의 모든 상위 폴더를 핸들로 고정하고(이름 바꾸기 · 쓰기 · 지우기 불가) 그 핸들로 권한을 다시 검사한 뒤,
+        // 핸들의 최종 경로로 실행한다. 환경은 최소 · 고정 블록(시스템 PATH · 관리자 전용 TEMP), 현재 디렉터리는 고정한 exe 폴더.
+        var (pin, pinError) = _policy.Pin(command.Executable);
+        if (pin is null) return Reject(pinError ?? "제거 프로그램을 고정할 수 없음");
+        LaunchedProcess process;
+        using (pin)
+        {
+            if (_policy.ChildTemp() is not { } temp) return Reject("제거 프로그램에 줄 관리자 전용 임시 폴더를 만들 수 없음");
+            try
+            {
+                process = LaunchedProcess.Start(pin.FinalPath, command.Arguments, ChildEnvironment.ToBlock(ChildEnvironment.Build(temp)), pin.Directory);
+            }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or FileNotFoundException or ArgumentException)
+            {
+                return Reject($"제거 프로그램을 실행하지 못함: {e.Message}");
+            }
+        }
+        using (process)
+        {
+            try
+            {
+                started?.Invoke(new ElevationReply
+                {
+                    Accepted = true, Stage = "started", Pid = process.ProcessId, Display = command.Display, Quiet = command.Quiet,
+                });
+            }
+            catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException)
+            {
+                // 앱이 기다리기를 그만뒀다 — 제거 프로그램은 그대로 둔다(끝내지 않는다)
+            }
+            try { process.WaitAsync(stopWaiting).GetAwaiter().GetResult(); }
+            catch (OperationCanceledException) { }
+            return new ElevationReply
+            {
+                Accepted = true, Stage = "finished", Pid = process.ProcessId, Display = command.Display, Quiet = command.Quiet,
+                ExitCode = process.HasExited ? process.ExitCode : null,
+            };
+        }
+    }
+
+    /// <summary>제거 요청을 검사하고 실행할 명령을 만든다(실행하지 않는다 — 시험이 그대로 쓴다).</summary>
+    internal (MachineUninstallCommand? Command, string? Error) Prepare(ElevationRequest? request, string expectedSession)
+    {
+        if (CheckCommon(request, expectedSession, ElevationOps.Uninstall) is { } bad) return (null, bad);
+        var app = request!.App;
+        if (request.ItemIds is { Count: > 0 }) return (null, "제거 요청에는 항목 ID를 받지 않음");
+        if (request.BrokenApp) return (null, "제거 요청에 고장 난 앱 표시는 쓰지 않음");
+        if (app.Source is not (AppSource.win32Machine64 or AppSource.win32Machine32))
+            return (null, "모든 사용자 설치 앱만 관리자 권한으로 제거함(이 사용자 앱 · 스토어 앱은 관리자가 필요 없음)");
+        if (app.KeyName is not { Length: > 0 } key) return (null, "앱의 레지스트리 키 이름이 없음");
+        var rec = AppInventory.ReadOne(_env.Registry, app.Source, key);
+        if (rec is null) return (null, "레지스트리에 그 앱이 없음(이미 제거되었을 수 있음)");
+        if (!string.Equals(rec.DisplayName?.Trim(), app.Name, StringComparison.Ordinal))
+            return (null, "레지스트리의 앱 이름이 요청과 다름(다른 키는 실행하지 않음)");
+        if (!string.Equals(rec.Publisher?.Trim() ?? "", app.Publisher ?? "", StringComparison.Ordinal))
+            return (null, "레지스트리의 게시자가 요청과 다름(다른 키는 실행하지 않음)");
+        if (rec.SystemComponent == 1 || !string.IsNullOrEmpty(rec.ParentKeyName))
+            return (null, "시스템 구성 요소 · 업데이트 키는 제거하지 않음");
+        return MachineUninstallCommand.Build(rec, _policy);
     }
 
     private static ElevationReply Reject(string why) => new() { Accepted = false, Error = why };

@@ -38,6 +38,11 @@ public sealed partial class LeftoverScanner
         public bool IncludeAdmin { get; init; } = true;
         /// <summary>폴더 크기를 잰다(정리 직전 재확인에서는 끌 수 있다)</summary>
         public bool Measure { get; init; } = true;
+        /// <summary>
+        /// 제거 프로그램이 없거나 고장 난 앱(아직 목록에 있음)의 흔적 찾기. 그 앱 키의 제거 프로그램 파일이 정말 없을 때만
+        /// <see cref="LeftoverScanResult.CleanableAsBroken"/>가 되고, 남은 Uninstall 키도 흔적으로 보여 준다.
+        /// </summary>
+        public bool BrokenApp { get; init; }
     }
 
     public LeftoverScanResult Scan(AppIdentity app, Options? options = null)
@@ -46,7 +51,8 @@ public sealed partial class LeftoverScanner
         var sw = Stopwatch.StartNew();
         var inventory = _inventory();
         var verdict = Presence(app, inventory);
-        var ctx = new Context(this, app, inventory, options);
+        bool broken = options.BrokenApp && verdict == RemovalVerdict.stillInstalled && IsBroken(app);
+        var ctx = new Context(this, app, inventory, options) { Broken = broken };
         if (ctx.NameKeys.Count == 0)
         {
             ctx.Skip(app.Name, "앱 이름이 너무 짧거나 일반적이라 남은 흔적을 찾지 않음");
@@ -62,6 +68,15 @@ public sealed partial class LeftoverScanner
             ScanRegistry(ctx);
         }
         var items = ctx.Finish();
+        // 서비스 · 드라이버 판정은 찾은 범위(사용자만 · 관리자만)와 상관없이 같아야 한다 — 정리 직전 재확인도 같은 결론을 내게
+        var folderSource = options is { IncludeUser: true, IncludeAdmin: true } || ctx.NameKeys.Count == 0 ? items
+            : Scan(app, options with { IncludeUser = true, IncludeAdmin = true, Measure = false }).Items;
+        var services = ServicesOf(folderSource, ctx.InstallLocation ?? ValidInstallHint(app));
+        if (services.Count > 0)
+        {
+            string why = $"이 앱의 서비스 · 드라이버({string.Join(", ", services.Take(2))}{(services.Count > 2 ? " …" : "")})가 아직 등록돼 있어 폴더는 정리하지 않아요";
+            items = items.Select(i => i.Kind is LeftoverKind.folder or LeftoverKind.file ? i with { Blocked = why } : i).ToList();
+        }
         return new LeftoverScanResult
         {
             App = app,
@@ -70,7 +85,36 @@ public sealed partial class LeftoverScanner
             Items = items,
             Skipped = ctx.Skips,
             Elapsed = sw.Elapsed,
+            CleanableAsBroken = broken,
+            RegisteredServices = services,
         };
+    }
+
+    /// <summary>폴더 항목 · 설치 폴더 안을 실행 파일로 쓰는 서비스 · 드라이버 이름</summary>
+    private List<string> ServicesOf(IReadOnlyList<LeftoverItem> items, string? installLocation)
+    {
+        var folders = items.Where(i => i.Kind is LeftoverKind.folder or LeftoverKind.file).Select(i => i.Location).ToList();
+        if (installLocation is not null) folders.Add(installLocation);
+        if (folders.Count == 0) return [];
+        IReadOnlyList<ServiceImage> all;
+        try { all = _env.Services(); }
+        catch (Exception) { return []; }
+        return all.Where(s => folders.Any(s.IsUnder)).Select(s => s.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    private static string? ValidInstallHint(AppIdentity app) =>
+        app.InstallLocation is { } il && PathSyntax.TryNormalize(il.Trim().Trim('"'), out var n, out _) && n.Length > 3 ? n : null;
+
+    /// <summary>
+    /// 고장 난 설치: 그 앱의 Uninstall 키가 아직 있고, 제거 명령의 실행 파일(.exe 절대 경로)이 없다.
+    /// (MSI · 해석이 필요한 명령은 고장으로 보지 않는다 — Windows 설정이나 msiexec가 처리할 수 있다.)
+    /// </summary>
+    public bool IsBroken(AppIdentity app)
+    {
+        if (app.Source == AppSource.msix || app.KeyName is not { Length: > 0 } key) return false;
+        if (AppInventory.ReadOne(_env.Registry, app.Source, key) is not { } rec) return false;
+        if (!string.Equals(rec.DisplayName?.Trim(), app.Name, StringComparison.Ordinal)) return false;
+        return AppInventory.MissingUninstaller(rec);
     }
 
     // ---- 앱이 정말 사라졌는지 ----
@@ -128,6 +172,8 @@ public sealed partial class LeftoverScanner
         public readonly Dictionary<string, Candidate> Candidates = new(StringComparer.OrdinalIgnoreCase);
         public readonly List<LeftoverSkip> Skips = [];
         public readonly PathGuard UserGuard, AdminGuard;
+        /// <summary>고장 난 앱의 흔적 찾기(제거 프로그램이 없음을 다시 확인함)</summary>
+        public bool Broken { get; init; }
 
         public Context(LeftoverScanner owner, AppIdentity app, AppInventoryResult inventory, Options options)
         {
@@ -527,7 +573,7 @@ public sealed partial class LeftoverScanner
                 && (ctx.App.Version is null || string.Equals(rec.DisplayVersion?.Trim(), ctx.App.Version, StringComparison.OrdinalIgnoreCase))
                 && (ctx.App.ProductCode is null || string.Equals(AppInventory.ProductCodeOf(rec.KeyName, rec.UninstallString),
                     ctx.App.ProductCode, StringComparison.OrdinalIgnoreCase))
-                && !IsAlive(rec))
+                && (!IsAlive(rec) || ctx.Broken))
                 AddKey(ctx, u, LeftoverConfidence.exact, ctx.App.ProductCode is not null ? "제품 코드 일치 · 제거 뒤에도 남은 Uninstall 키" : "제거 뒤에도 남은 Uninstall 키");
         }
         if (ctx.Options.IncludeUser) ScanClasses(ctx);

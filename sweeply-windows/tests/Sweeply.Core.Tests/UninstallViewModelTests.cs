@@ -83,7 +83,8 @@ public class UninstallViewModelTests
         var preview = UninstallEngine.CreateForUser(app.Env);
         var plan = preview.Plan(machine);
         Assert.False(plan.CanRun);
-        Assert.Equal(Uninstaller.WindowsRemovalGuide, plan.Note);
+        Assert.False(plan.RequiresAdmin);
+        Assert.Contains("설정 › 앱", plan.Note); // 시험 폴더의 exe는 허용 위치가 아니라 안내만
         var blocked = await preview.RunAsync(plan with { Kind = UninstallKind.executable, Executable = exe }, null, TestContext.Current.CancellationToken);
         Assert.Equal(UninstallStatus.RequiresAdministrator, blocked.Status);
         Assert.True(File.Exists(app.MainExe));

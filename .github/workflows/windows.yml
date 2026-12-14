@@ -38,6 +38,9 @@ jobs:
       SWEEPLY_REQUIRE_CLOUDFILES: "1"
       # 최고 권한 · 그룹 작업(관리자만 등록 가능)을 만들어 PC 관리가 켜고 끄지 않는지 보는 시험도 건너뛰지 않는다
       SWEEPLY_REQUIRE_ADMIN_TASKS: "1"
+      # 관리자 도우미(sweeply-elevate.exe) 실제 시험: 가짜 앱을 시험용으로 컴퓨터 전체 설치(Program Files · HKLM SweeplyTestFixture-…)한 뒤
+      # 도우미가 HKLM을 다시 읽어 제거하고 관리자 흔적을 ID로만 정리하는지 본다. 러너 밖의 실제 앱은 건드리지 않는다.
+      SWEEPLY_TEST_ELEVATED: "1"
     steps:
       - uses: actions/checkout@v4
 
@@ -138,7 +141,7 @@ jobs:
         run: |
           $p = "tests/Sweeply.Ui.Preview/bin/Release/net10.0-windows10.0.19041.0/Sweeply.Ui.Preview.exe"
           New-Item -ItemType Directory -Force screens | Out-Null
-          foreach ($s in 'list', 'leftovers', 'confirm', 'done') {
+          foreach ($s in 'list', 'leftovers', 'confirm', 'done', 'sort', 'admin', 'admin-leftovers', 'broken') {
             $proc = Start-Process -FilePath $p -ArgumentList '--screen', $s, '--theme', 'light', '--height', '1100', '--out', "screens/$s.png" -PassThru -Wait
             if ($proc.ExitCode -ne 0 -or -not (Test-Path "screens/$s.png")) { Write-Error "미리보기 $s 실패"; exit 1 }
           }
@@ -151,6 +154,29 @@ jobs:
           name: uninstall-screens
           path: sweeply-windows/screens/*.png
           if-no-files-found: ignore
+
+      - name: 관리자 도우미 NativeAOT 게시(인자 검사 연기 시험)
+        run: |
+          dotnet publish src/Sweeply.Elevate -c Release -r win-x64 -o out/elevate
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $files = Get-ChildItem out/elevate -File -Filter *.exe
+          if ($files.Count -ne 1 -or $files[0].Name -ne 'sweeply-elevate.exe') { $files | Format-Table Name; Write-Error "도우미 exe가 아님"; exit 1 }
+          Write-Host ("sweeply-elevate.exe {0:N1} MB" -f ($files[0].Length / 1MB))
+          # 인자가 꼴에 맞지 않으면 아무것도 하지 않고 2로 끝난다(경로를 인자로 받지 않음)
+          $p = Start-Process out/elevate/sweeply-elevate.exe -ArgumentList '--path', 'C:\Windows', '--parent', '100' -PassThru -Wait
+          if ($p.ExitCode -ne 2) { Write-Error "도우미가 잘못된 인자를 거부하지 않음($($p.ExitCode))"; exit 1 }
+          # 단일 파일이어야 한다(옆에 DLL이 없어야 한다)
+          $dlls = Get-ChildItem out/elevate -File | Where-Object { $_.Extension -in '.dll', '.json' }
+          if ($dlls) { $dlls | Format-Table Name; Write-Error "도우미 옆에 DLL · 설정 파일이 있음(단일 파일이 아님)"; exit 1 }
+          # DLL 심기: 도우미 옆에 version.dll(깨진 파일)을 두면 읽지 않고(System32만 검색) 자기 점검에서 5로 끝나야 한다
+          $planted = Join-Path $env:RUNNER_TEMP 'elevate-planted'
+          New-Item -ItemType Directory -Force $planted | Out-Null
+          Copy-Item out/elevate/sweeply-elevate.exe $planted
+          [IO.File]::WriteAllBytes((Join-Path $planted 'version.dll'), [byte[]](1..64))
+          [IO.File]::WriteAllBytes((Join-Path $planted 'bcrypt.dll'), [byte[]](1..64))
+          $p = Start-Process (Join-Path $planted 'sweeply-elevate.exe') -ArgumentList '--pipe', ('sweeply-elevate-' + ('0' * 32)), '--parent', '100' -PassThru -Wait
+          if ($p.ExitCode -ne 5) { Write-Error "심어 둔 DLL 옆에서 도우미가 자기 점검으로 거부하지 않음($($p.ExitCode))"; exit 1 }
+          Write-Host "도우미: 단일 파일 · DLL 심기 거부(5) 확인"
 
       - name: NativeAOT 게시 · 실행(엔진 연기 시험 + 읽기 전용 CLI)
         run: |
@@ -206,6 +232,13 @@ jobs:
           if ($r[2].result.isError) { Write-Host $out; Write-Error "get_disk_status 실패"; exit 1 }
           if (-not $r[3].result.structuredContent.scan_id) { Write-Host $out; Write-Error "scan_junk 실패"; exit 1 }
           if (-not $r[4].result.isError) { Write-Host $out; Write-Error "uninstall_app이 거부되지 않음"; exit 1 }
+          # MCP(AI 도구)에는 관리자 도우미 코드가 없어야 한다(트리밍으로 빠졌는지 바이너리에서 확인)
+          $bytes = [IO.File]::ReadAllBytes($exe)
+          $u = [Text.Encoding]::Unicode.GetString($bytes); $a = [Text.Encoding]::ASCII.GetString($bytes)
+          # (InternalsVisibleTo("sweeply-elevate") 어셈블리 특성 문자열은 코드가 아니라서 실행 파일 이름 · 파이프 접두로 본다)
+          foreach ($needle in 'sweeply-elevate.exe', 'sweeply-elevate-', 'runas', 'HelperLauncher', 'ElevationClient', 'MachineUninstallCommand', 'PinnedExecutable') {
+            if ($u.Contains($needle) -or $a.Contains($needle)) { Write-Error "sweeply-mcp.exe에 관리자 도우미 코드가 들어 있음: $needle"; exit 1 }
+          }
           Write-Host "sweeply-mcp NativeAOT 통과: $((Get-Item $exe).Length / 1MB) MB"
           # 앱 아이콘(assets/icon/Sweeply.ico)이 두 exe에 들어갔는지(NativeAOT도 Win32 리소스를 옮기는지)
           Add-Type -Namespace SweeplyCi -Name Shell -MemberDefinition '[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern uint ExtractIconExW(string file, int index, IntPtr[] large, IntPtr[] small, uint count);'

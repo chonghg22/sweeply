@@ -24,8 +24,8 @@ public sealed partial class Cleaner
         string Shown(string id) => result.Item(id)?.Display ?? id;
 
         var fresh = new LeftoverScanner(env, InventoryForLeftovers).Scan(result.App,
-            new LeftoverScanner.Options { IncludeUser = !admin, IncludeAdmin = admin, Measure = true });
-        if (fresh.Verdict != RemovalVerdict.removed)
+            new LeftoverScanner.Options { IncludeUser = !admin, IncludeAdmin = admin, Measure = true, BrokenApp = result.CleanableAsBroken });
+        if (!fresh.CanClean)
         {
             foreach (var id in itemIds.Order(StringComparer.Ordinal))
                 outcomes.Add(new LeftoverOutcome(id, Shown(id), result.Item(id)?.Kind ?? LeftoverKind.file, admin, false, "앱이 아직 설치돼 있어 정리하지 않음", 0));
@@ -54,6 +54,11 @@ public sealed partial class Cleaner
             {
                 outcomes.Add(new LeftoverOutcome(id, item.Display, item.Kind, item.RequiresAdmin, false,
                     "확인한 뒤 항목의 판정이 바뀌었어요 · 다시 찾아 확인해 주세요", 0));
+                continue;
+            }
+            if (item.Blocked is { } blocked)
+            {
+                outcomes.Add(new LeftoverOutcome(id, item.Display, item.Kind, item.RequiresAdmin, false, blocked, 0));
                 continue;
             }
             (item.IsRegistry ? keys : files).Add(item);

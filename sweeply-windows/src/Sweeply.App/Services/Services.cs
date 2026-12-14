@@ -42,6 +42,10 @@ public sealed record AppSettings
 
     /// <summary>화면 테마. 기본은 Windows 설정(앱 모드)을 따른다.</summary>
     public ThemeChoice Theme { get; init; } = ThemeChoice.System;
+
+    /// <summary>앱 제거 목록 정렬(마지막으로 고른 것). 기본은 이름 오름.</summary>
+    public Sweeply.Ui.Uninstall.AppSortKey AppSort { get; init; } = Sweeply.Ui.Uninstall.AppSortKey.Name;
+    public bool AppSortDescending { get; init; }
 }
 
 /// <summary>설정의 테마 고르기: 시스템 설정 따르기(기본) · 라이트(초안 A) · 다크(초안 B)</summary>

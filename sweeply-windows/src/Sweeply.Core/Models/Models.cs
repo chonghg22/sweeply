@@ -220,6 +220,10 @@ public sealed record AppEntry
     /// <summary>MSIX 패키지 전체 이름 · 패밀리 이름</summary>
     public string? PackageFullName { get; init; }
     public string? PackageFamilyName { get; init; }
+    /// <summary>레지스트리 InstallDate(없으면 null)</summary>
+    public DateOnly? InstallDate { get; init; }
+    /// <summary>제거 프로그램 파일이 없음(고장 난 설치) — 강제 삭제 없이 흔적 정리만 제안한다</summary>
+    public bool BrokenUninstaller { get; init; }
 
     /// <summary>모든 사용자용 설치(HKLM)인지</summary>
     [JsonIgnore] public bool IsMachineWide => Source is AppSource.win32Machine64 or AppSource.win32Machine32;

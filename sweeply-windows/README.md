@@ -1,6 +1,6 @@
 # sweeply-windows
 
-Sweeply의 Windows 1차 미리보기. 스마트 스캔, 큰 파일 찾기, 사용자 범위 앱 제거 및 남은 흔적 정리, AI 연결을 제공한다.
+Sweeply의 Windows 1차 미리보기. 스마트 스캔, 큰 파일 찾기, 앱 제거(모든 사용자 설치 앱은 관리자 도우미로, UAC 1번) 및 남은 흔적 정리(관리자 영역 포함), 정렬(이름 · 크기 · 설치 날짜 · 게시자), AI 연결을 제공한다.
 
 - 스택: C# / .NET 10(LTS). 앱은 WPF, MCP 서버는 NativeAOT를 사용한다.
 - 설계 근거: 계획 보고서 "Sweeply Windows 버전 — 현황 진단과 계획"(2.2 정리 대상, 2.4 앱 목록, 3장 안전 규칙, 3.5 시험 계획).
@@ -22,7 +22,7 @@ sweeply-windows/
     Storage/                저장 공간 분석(읽기 전용): StorageWalker(NtQueryDirectoryFile, 링크 · 다른 볼륨 안 따라감, 하드 링크 한 번만) · StorageClassifier(위치 기준 분류) · SystemFiles(페이지 · 최대 절전 파일 크기) · StorageCache
     Uninstalling/           앱 제거: Uninstaller(공식 제거 실행) · ProcessLauncher(프로세스 실행은 여기만) · LeftoverScanner · RegistryRules(허용 목록)
     PcCare/                 PC 관리: 시작 프로그램 · 예약 작업 켬/끔(StartupSwitch · put_Enabled만) · 디스크 건강 · 시스템 정보 · 블루스크린 · 사용 시간 · DNS 점검(읽기 전용)
-    Elevation/              UAC 도우미와의 약속: 파이프(관리자 · SYSTEM만) · 요청(항목 ID만) · 도우미 쪽 검증(ElevatedService)
+    Elevation/              UAC 도우미와의 약속: 파이프(관리자 · SYSTEM만) · 요청(할 일 + 앱 정보 + 항목 ID만) · 도우미 쪽 검증(ElevatedService) · 명령 재구성(MachineUninstallCommand: MSI는 msiexec /x {GUID}, exe는 셸 없이 · 허용 위치 · 관리자만 쓸 수 있는 exe) · HelperLauncher(고정 경로 runas, 유일)
   src/Sweeply.Scan/         sweeply-scan.exe (읽기 전용 CLI)
   src/Sweeply.App/          Sweeply.exe (WPF, .NET 10 Fluent 테마, 자체 포함 단일 exe)
     Shell/Pages.cs          왼쪽 탐색 페이지 등록부(한 줄 = 한 페이지, 묶음 · 레일 이름 · 홈 타일 색)
@@ -32,7 +32,7 @@ sweeply-windows/
     Services/PcCare.cs      PC 관리 화면 → Sweeply.Core.PcCare 입구(CorePcCare). StartupManager · ScheduledTaskManager를 아는 유일한 앱 파일
     ViewModels/             WPF 없이 시험하는 뷰모델(스마트 스캔 · 저장 공간 분석 · 큰 파일 · 설정 · PC 관리 6화면)
     Views/                  코드로 짠 화면(홈 A · B, 스마트 스캔 A · B, 저장 공간 분석(개요 · 폴더로 들어가기), 큰 파일 · 설정 · 확인 창, PC 관리: 시작 프로그램 · 예약 작업 · PC 상태 · 블루스크린 · DNS · 시스템 정보)
-  src/Sweeply.Elevate/      다음 버전 관리자 도우미 소스(기본 솔루션과 패키지 대상에서 제외)
+  src/Sweeply.Elevate/      sweeply-elevate.exe 관리자 도우미(NativeAOT, Sweeply.exe 옆에 설치). UAC 1번에 요청 하나: 모든 사용자 앱 제거(앱 정보만 → HKLM 다시 읽어 명령 재구성) · 관리자 흔적 정리(항목 ID만)
   src/Sweeply.Ui.Uninstall/ 앱 제거 화면(WPF UserControl + 뷰모델). 앱 본체가 참조해 탐색 항목에 넣는다
   tests/Sweeply.FakeUninstaller/ 가짜 제거 프로그램(시험 키 · 임시 폴더만 다룸)
   tests/Sweeply.Ui.Preview/ 앱 제거 화면 미리보기 · PrintWindow 캡처(가짜 앱으로 실제 엔진을 돌림)
@@ -170,24 +170,33 @@ $sha = (Get-Content ($zip + '.sha256')).Split(' ')[0]
 
 대소문자를 구분하거나 해당 속성을 확인할 수 없는 폴더는 1차 미리보기의 정리 대상에서 제외한다. 경로 검증에서 핸들로 속성을 조회한다. 대소문자 구분이 꺼진 로컬 NTFS의 일반 파일과 폴더는 기존 허용 루트, 파일 ID, 클라우드 및 링크 규칙을 적용한다.
 
-## 앱 제거(사용자 범위, Revo 방식)
+## 앱 제거(Revo 방식)
 
 흐름: 공식 제거 프로그램 실행 → 끝날 때까지 대기 → 앱이 정말 사라졌는지 확인 → 남은 흔적 찾기 → 고르기 → 정리 전 확인 창 → 정리 → .reg로 되돌리기 안내.
 
 | 단계 | 구현 |
 | --- | --- |
 | 앱 목록 | `AppInventory`(HKLM 64 · 32 · HKCU Uninstall 키 + MSIX). 키 이름 · 제품 코드 · 제거 명령 · 패키지 이름을 함께 읽는다 |
-| 공식 제거 | 사용자 범위 Win32 제거 프로그램은 레지스트리의 명령을 다시 읽은 뒤 셸 없이 실행한다. Windows Installer, 컴퓨터 전체 설치, 관리자 권한이 필요한 실행 파일은 설정 › 앱 › 설치된 앱으로 안내한다. Store 앱은 현재 사용자 계정에서 Windows에 제거를 맡긴다. |
+| 공식 제거 | 사용자 범위 Win32 제거 프로그램은 레지스트리의 명령을 다시 읽은 뒤 셸 없이 실행한다. 컴퓨터 전체 설치는 관리자 도우미가 실행한다(아래). 사용자 범위 Windows Installer와 규칙을 통과하지 못한 명령은 설정 › 앱 › 설치된 앱으로 안내한다. Store 앱은 현재 사용자 계정에서 Windows에 제거를 맡긴다. |
 | 사라졌는지 | Uninstall 키가 없거나, 키만 남고 제거 프로그램 파일이 없거나 MSI 제품이 등록돼 있지 않으면 "제거됨". 아니면 남은 흔적을 **정리하지 않는다**(찾기 미리보기만) |
 | 남은 흔적 | 앱 이름(버전 · 아키텍처 꼬리 뗌) · 게시자(회사 꼬리 뗌) · 설치 경로 · 제품 코드로 찾는다. 파일: `%APPDATA%` · `%LOCALAPPDATA%` · `LocalLow` · `%LOCALAPPDATA%\Programs`의 `<앱>` · `<게시자>\<앱>`, `%TEMP%`(제품 코드 · 앱 이름), 시작 메뉴 · 바탕 화면 바로가기(이름 또는 `.lnk` 대상이 원래 설치 폴더 — `.lnk`를 직접 파싱), 원래 설치 폴더(앱 이름과 맞는 정해진 꼴일 때만), 스토어 앱 데이터. 레지스트리: `Software\<게시자>\<앱>` · `Software\<앱>`, 남은 Uninstall 키, 실행 명령이 원래 설치 폴더인 `Classes\<프로토콜>` |
 | 확신도 | 정확히 일치(기본 선택) · 이름만 비슷(기본 해제) · 함께 쓰는 곳(같은 게시자 폴더 · 키, 다른 앱 설치 폴더를 품은 곳 — 기본 해제 + 경고). 다른 설치된 앱 이름과 같은 곳은 아예 뺀다. |
 | 레지스트리 허용 목록 | `RegistryRules`: Software 뿌리 기준 `<게시자 또는 앱>[\<앱>]`(두 단계까지), `Microsoft\Windows\CurrentVersion\Uninstall\<키>`, (HKLM) `WOW6432Node\…` 같은 꼴, (HKCU) `Classes\<ProgID>` 한 단계만. `Microsoft` · `Windows` · `Classes` · `Policies` · `WOW6432Node` 등 시스템 · 공용 키, 확장자 연결, `CLSID` 등은 거부. Software 뿌리 밖(`SYSTEM` 등)은 분류조차 안 된다 |
 | 정리 | `Cleaner.CleanLeftovers`: 결과 객체를 믿지 않고 **같은 앱으로 다시 찾아** 같은 ID로 있는 항목만. 파일 · 폴더 · 바로가기는 PathGuard 검사 후 휴지통으로(폴더째 — 같은 볼륨 이름 바꾸기라 안의 정션은 링크째 옮겨짐, 클라우드 파일 · 못 읽는 곳이 있으면 건너뜀). 레지스트리는 링크(`REG_LINK`)를 따라가지 않고 읽어 `.reg`(UTF-16, `reg import`로 되돌림)로 백업 → 다시 읽어 확인 → 지우기 직전 내용이 백업과 같을 때만 검사한 핸들로(`NtDeleteKey`) 아래부터 지운다. 백업 실패 → 지우지 않음. 백업 위치 `%LOCALAPPDATA%\Sweeply\백업\레지스트리` |
-| 관리자 항목 | 다음 버전 지원. 첫 미리보기는 사용자 영역만 찾고 정리한다. |
+| 관리자 항목 | Program Files · ProgramData · 모든 사용자 시작 메뉴 · 공용 바탕 화면 · HKLM. '관리자 필요' 배지, 처음엔 꺼 둔다. 고르면 항목 ID만 관리자 도우미에 넘기고, 도우미가 그 자리에서 다시 찾은 결과와 맞는 것만 같은 규칙으로 정리한다. 관리자 영역 .reg 백업은 `%ProgramData%\Sweeply\레지스트리 백업`(관리자 · SYSTEM만 쓰기). 서비스 · 드라이버(`ImagePath` · `ServiceDll`)가 앱 폴더를 쓰면 폴더 항목은 막는다. |
+| 모든 사용자 앱 제거 | 관리자 도우미(`sweeply-elevate.exe`)에 앱 정보만 넘긴다. 도우미가 HKLM Uninstall 키를 다시 읽고 이름 · 게시자를 확인한 뒤 명령을 직접 만든다(MSI는 `msiexec /x {GUID}`, 키 이름이 GUID가 아니면 MSI에 제품 이름을 물어 확인). exe는 아래 안전 절의 고정 · 환경 규칙으로 셸 없이 실행한다. |
+| 정렬 | 이름 · 크기 · 설치 날짜 · 게시자 × 오름 · 내림(ko-KR), 값 없는 앱은 맨 뒤. `settings.json`에 기억. 크기가 없으면 안전한 설치 폴더만 백그라운드로 잰다(링크 안 따라감). |
 
-### 관리자 권한 경계
+### 관리자 권한 경계 · 안전
 
-앱과 MCP는 asInvoker로 실행한다. 사용자 범위 설치 스크립트는 관리자 토큰을 거부한다. 이 미리보기에는 관리자 도우미 또는 승격 호출 경로가 없다.
+앱과 MCP는 asInvoker로 실행한다. 관리자 권한은 앱 옆의 `sweeply-elevate.exe`(requireAdministrator, NativeAOT 단일 파일)를 UAC로 띄울 때만 쓰고, 도우미는 요청 하나를 처리하고 끝난다. MCP의 `uninstall_app`은 계속 거부하며, CI가 게시된 `sweeply-mcp.exe`에 도우미 코드가 없는지 확인한다.
+
+- **입력**: 파이프(128비트 난수 이름 · 첫 인스턴스 · 관리자/SYSTEM DACL · 양쪽 PID 확인 · 세션 값, 클라이언트는 Identification 수준)로 할 일 · 앱 정보 · 항목 ID만 받는다. 경로 · 명령은 받지 않는다. 정리 요청은 키 이름이 필수이고, 같은 이름 · 게시자의 앱이 아직 목록에 있으면 거부한다.
+- **실행할 exe 고정(TOCTOU 방지)**: exe와 드라이브 루트 아래 모든 상위 폴더를 링크를 따라가지 않고 핸들로 연다. 공유 모드에 DELETE가 없어 이름 바꾸기 · 지우기를 막고, exe는 쓰기도 막는다. 정션 · 링크가 있으면 거부한다. 그 핸들에서 보안 설명자를 읽어 소유자(SYSTEM · Administrators · TrustedInstaller)와 관리자 아닌 사용자의 권한을 본다. exe는 쓰기 · 삭제 · 권한 변경, 바로 위 폴더는 파일 추가(DLL 심기) · 자식 삭제, 더 위 폴더는 자식 삭제 · 삭제 · 권한 변경을 본다. 실행은 핸들의 최종 경로로 하고, 프로세스가 시작된 뒤에 핸들을 닫는다.
+- **해석 · 인자**: 셸 없이 `CreateProcessW`. 해석기(cmd · PowerShell · 스크립트 호스트 · node · python · java · AutoHotkey 등)는 거부한다. 인자에 사용자 폴더 · 임시 폴더의 경로가 있으면 거부한다. 환경 변수는 허용 목록만 알려진 폴더 값으로 확장한다.
+- **자식 환경**: 제거 프로그램에는 최소 · 고정 환경 블록을 준다. 시스템 PATH, `SystemRoot` 등, 관리자 · SYSTEM만 쓸 수 있는 TEMP(`%ProgramData%\Sweeply\제거 임시`, `%SystemRoot%\Temp`는 PC에 따라 Users가 자식을 지울 수 있어 쓰지 않음)만 넣고, 사용자 환경 변수는 넣지 않는다. 현재 디렉터리는 고정한 exe 폴더다. 도우미 자신의 환경도 시작할 때 같은 값으로 바꾼다.
+- **도우미 자기 보호**: 링커 `/DEPENDENTLOADFLAG:0x800`, 시작하자마자 `SetDefaultDllDirectories(System32)`, P/Invoke는 `DefaultDllImportSearchPaths(System32)`를 쓰고 지연 로드는 없다. 그래서 자기 폴더의 DLL을 읽지 않는다. 시작할 때 자기 exe와 폴더가 링크가 아닌지 확인하고, 옆에 DLL · `.local` · 매니페스트 · 설정 파일이 있으면 5로 끝난다(CI가 `version.dll`을 심어 확인). 부모 PID가 같은 폴더의 실행 파일이 아니면 요청을 받지 않는다. 앱은 UAC 창이 뜨는 동안 도우미 파일과 폴더를 핸들로 고정한다.
+- **남는 위험**: 도우미는 사용자 범위 설치라 사용자가 쓸 수 있는 폴더(`%LOCALAPPDATA%\Programs\Sweeply`)에 있다. 같은 사용자 권한의 악성 프로세스가 UAC를 띄우기 **전에** `sweeply-elevate.exe` 자체를 바꿔치기하고 사용자가 UAC에서 '예'를 누르면 막을 수 없다. 특히 표준 사용자가 관리자 암호를 입력하는 PC에서는 실제 권한 상승이 된다. 관리자 아닌 앱은 관리자 전용 위치에 복사할 수 없으므로 실행 직전 복사로는 해결되지 않는다. 정식 배포 전에 도우미를 Program Files(관리자만 쓰기)에 설치하거나 서명된 서비스 · 예약 작업으로 옮겨야 한다. 코드 서명은 UAC 표시에만 도움이 된다(바꿔치기한 exe도 똑같이 '알 수 없는 게시자'로 보인다). 그때까지는 UAC 창의 프로그램 이름과 위치(`…\Programs\Sweeply\sweeply-elevate.exe`)를 확인하라고 안내한다.
 
 ### 시험
 
