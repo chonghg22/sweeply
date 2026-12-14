@@ -107,6 +107,21 @@ jobs:
             $l = Get-Content leftovers.json -Raw | ConvertFrom-Json
             Write-Host "$($a.name): $($l.verdict), 항목 $($l.items.Count)개, 건너뜀 $($l.skipped.Count)개"
           }
+          # PC 관리(읽기 전용): 시작 프로그램 · 예약 작업 · 디스크 건강 · 시스템 정보 · 블루스크린 · 사용 시간 · DNS
+          foreach ($c in 'startup', 'tasks', 'health', 'sysinfo', 'bsod', 'uptime', 'dns') {
+            & $exe $c --json | Out-File -Encoding utf8 "pc-$c.json"
+            if ($LASTEXITCODE -ne 0) { Get-Content "pc-$c.json"; Write-Error "$c 실패"; exit 1 }
+            $null = Get-Content "pc-$c.json" -Raw | ConvertFrom-Json
+          }
+          $t = Get-Content pc-tasks.json -Raw | ConvertFrom-Json
+          Write-Host "예약 작업 $($t.tasks.Count)개(시스템 $(@($t.tasks | Where-Object isSystem).Count)) · 시작 프로그램 $((Get-Content pc-startup.json -Raw | ConvertFrom-Json).items.Count)개"
+          & $exe large --json --video --min-mb 1 | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # 시험이 남긴 것이 없어야 한다(가짜 시작 프로그램 키 · 시험 작업 폴더)
+          if (Test-Path HKCU:\Software\SweeplyTests) { Write-Error "시험 키가 남음"; exit 1 }
+          $svc = New-Object -ComObject Schedule.Service; $svc.Connect()
+          $left = $null; try { $left = $svc.GetFolder('\SweeplyTests') } catch { }
+          if ($left) { Write-Error "시험 작업 폴더가 남음"; exit 1 }
 
       - name: 앱 제거 화면 미리보기(가짜 앱 흐름 끝까지, PrintWindow 캡처)
         run: |
@@ -144,6 +159,16 @@ jobs:
           if (-not $j.readOnly) { Write-Error "AOT CLI: readOnly가 아님"; exit 1 }
           & out/scan-aot/sweeply-scan.exe apps --json | Out-Null
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          # PC 관리 읽기(소스 생성 COM: 작업 스케줄러 · WMI, wevtapi)도 NativeAOT에서
+          foreach ($c in 'startup', 'tasks', 'health', 'sysinfo', 'bsod', 'uptime', 'dns') {
+            $out = & out/scan-aot/sweeply-scan.exe $c --json | Out-String
+            if ($LASTEXITCODE -ne 0) { Write-Host $out; Write-Error "AOT CLI: $c 실패"; exit 1 }
+            $null = $out | ConvertFrom-Json
+          }
+          $t = & out/scan-aot/sweeply-scan.exe tasks --json | Out-String | ConvertFrom-Json
+          if ($t.tasks.Count -lt 1) { Write-Error "AOT CLI: 예약 작업을 하나도 못 읽음"; exit 1 }
+          $d = & out/scan-aot/sweeply-scan.exe health --json | Out-String | ConvertFrom-Json
+          if ($d.disks.Count -lt 1) { Write-Error "AOT CLI: 디스크를 하나도 못 읽음(WMI)"; exit 1 }
           Write-Host "NativeAOT 게시 · 실행 통과"
 
       - name: sweeply-mcp NativeAOT 게시 · 실행(확인 창 준비 + stdio 연기 시험)

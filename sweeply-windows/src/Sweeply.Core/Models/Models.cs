@@ -149,6 +149,21 @@ public sealed record LargeFile
     public required string Name { get; init; }
     public required long Size { get; init; }
     public DateTimeOffset? Modified { get; init; }
+    /// <summary>동영상 확장자인지(<see cref="MediaTypes.VideoExtensions"/>) — 큰 파일 찾기의 '동영상' 필터</summary>
+    public bool IsVideo => MediaTypes.IsVideo(Name);
+}
+
+/// <summary>큰 파일 찾기 필터용 파일 종류(확장자만 본다 — 파일 내용은 열지 않는다).</summary>
+public static class MediaTypes
+{
+    /// <summary>동영상 확장자(소문자, 점 포함)</summary>
+    public static readonly IReadOnlySet<string> VideoExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp4", ".m4v", ".mkv", ".mov", ".avi", ".wmv", ".webm", ".flv", ".f4v", ".mpg", ".mpeg", ".mpe", ".m2v",
+        ".ts", ".m2ts", ".mts", ".vob", ".3gp", ".3g2", ".ogv", ".asf", ".rm", ".rmvb", ".divx", ".dv", ".mxf",
+    };
+
+    public static bool IsVideo(string name) => VideoExtensions.Contains(Path.GetExtension(name));
 }
 
 public sealed record LargeFileScanResult

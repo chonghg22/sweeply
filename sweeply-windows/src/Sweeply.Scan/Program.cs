@@ -3,6 +3,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Sweeply.Core;
+using Sweeply.Core.PcCare;
 
 namespace Sweeply.Scan;
 
@@ -13,6 +14,7 @@ namespace Sweeply.Scan;
 /// sweeply-scan large [--json] [--min-mb 100] [--root &lt;프로필 안 폴더&gt;] [--limit 50]
 /// sweeply-scan apps  [--json] [--no-msix]
 /// sweeply-scan leftovers --app <앱 이름 또는 ID> [--json]
+/// sweeply-scan startup|tasks|health|sysinfo|bsod|uptime|dns [--json]
 /// </code>
 /// </summary>
 public static class Program
@@ -22,10 +24,20 @@ public static class Program
 
         사용법:
           sweeply-scan junk  [--json]
-          sweeply-scan large [--json] [--min-mb 100] [--root <프로필 안 폴더>] [--limit 50]
+          sweeply-scan large [--json] [--min-mb 100] [--root <프로필 안 폴더>] [--limit 50] [--video]
+              --video: 동영상 확장자(.mp4 · .mkv · .mov …)만
           sweeply-scan apps  [--json] [--no-msix]
           sweeply-scan leftovers --app <앱 이름 또는 ID> [--json]
               앱의 남은 흔적을 찾기만 한다. 설치된 앱이면 "아직 설치됨"과 함께 지금 그 앱이 쓰는 곳을 보여 준다.
+
+        PC 관리(읽기만 — 켜기 · 끄기는 앱에서):
+          sweeply-scan startup [--json]        시작 프로그램(Run · RunOnce · 시작 폴더, 켬/끔 상태)
+          sweeply-scan tasks   [--json] [--all] 예약 작업(--all: Windows 시스템 작업도 보여 줌)
+          sweeply-scan health  [--json]        디스크 건강 · 전원 켜진 시간
+          sweeply-scan sysinfo [--json]        OS · CPU · RAM · GPU · 메인보드
+          sweeply-scan bsod    [--json]        블루스크린 기록 · 덤프 목록
+          sweeply-scan uptime  [--json] [--days 30]  컴퓨터 사용 시간(부팅 · 종료 · 절전)
+          sweeply-scan dns     [--json]        DNS 서버 · hosts 점검
           sweeply-scan --version
         """;
 
@@ -76,6 +88,7 @@ public static class Program
             {
                 string? root = opts.Root;
                 var result = new LargeFileScanner(loc, root, opts.MinMb * 1000L * 1000L).Scan();
+                if (opts.Video) result = result with { Files = result.Files.Where(f => f.IsVideo).ToList() };
                 if (opts.Limit > 0 && result.Files.Count > opts.Limit) result = result with { Files = result.Files.Take(opts.Limit).ToList() };
                 if (opts.Json) stdout.WriteLine(JsonSerializer.Serialize(result, ScanJson.Relaxed.LargeFileScanResult));
                 else WriteLarge(result, stdout);
@@ -107,6 +120,55 @@ public static class Program
                 else WriteLeftovers(result, stdout);
                 return 0;
             }
+            case "startup":
+            {
+                var result = new StartupScanner().Scan();
+                if (opts.Json) stdout.WriteLine(JsonSerializer.Serialize(result, ScanJson.Relaxed.StartupScanResult));
+                else PcCareText.Startup(result, stdout);
+                return 0;
+            }
+            case "tasks":
+            {
+                var result = new ScheduledTaskScanner().Scan();
+                if (opts.Json) stdout.WriteLine(JsonSerializer.Serialize(result, ScanJson.Relaxed.ScheduledTaskScanResult));
+                else PcCareText.Tasks(result, opts.All, stdout);
+                return result.Error is null ? 0 : 1;
+            }
+            case "health":
+            {
+                var result = DiskHealthReader.Read();
+                if (opts.Json) stdout.WriteLine(JsonSerializer.Serialize(result, ScanJson.Relaxed.DiskHealthReport));
+                else PcCareText.Health(result, stdout);
+                return result.Error is null ? 0 : 1;
+            }
+            case "sysinfo":
+            {
+                var result = SystemInfoReader.Read();
+                if (opts.Json) stdout.WriteLine(JsonSerializer.Serialize(result, ScanJson.Relaxed.SystemInfo));
+                else PcCareText.SysInfo(result, stdout);
+                return 0;
+            }
+            case "bsod":
+            {
+                var result = CrashHistoryReader.Read();
+                if (opts.Json) stdout.WriteLine(JsonSerializer.Serialize(result, ScanJson.Relaxed.CrashHistory));
+                else PcCareText.Crashes(result, stdout);
+                return result.Error is null ? 0 : 1;
+            }
+            case "uptime":
+            {
+                var result = UsageHistoryReader.Read(opts.Days);
+                if (opts.Json) stdout.WriteLine(JsonSerializer.Serialize(result, ScanJson.Relaxed.UsageHistory));
+                else PcCareText.Usage(result, stdout);
+                return result.Error is null ? 0 : 1;
+            }
+            case "dns":
+            {
+                var result = DnsChecker.Read();
+                if (opts.Json) stdout.WriteLine(JsonSerializer.Serialize(result, ScanJson.Relaxed.DnsReport));
+                else PcCareText.Dns(result, stdout);
+                return 0;
+            }
             default:
                 stderr.WriteLine($"오류: 모르는 명령 '{args[0]}'");
                 stderr.WriteLine(Usage);
@@ -114,11 +176,13 @@ public static class Program
         }
     }
 
-    internal sealed record Options(bool Json, long MinMb, string? Root, int Limit, bool NoMsix, string? Error, string? App = null)
+    internal sealed record Options(bool Json, long MinMb, string? Root, int Limit, bool NoMsix, string? Error, string? App = null,
+        bool Video = false, bool All = false, int Days = 30)
     {
         public static Options Parse(IEnumerable<string> args)
         {
-            bool json = false, noMsix = false;
+            bool json = false, noMsix = false, video = false, all = false;
+            int days = 30;
             long minMb = 100;
             int limit = 50;
             string? root = null, app = null;
@@ -129,6 +193,9 @@ public static class Program
                 {
                     case "--json": json = true; break;
                     case "--no-msix": noMsix = true; break;
+                    case "--video": video = true; break;
+                    case "--all": all = true; break;
+                    case "--days" when i + 1 < list.Count && int.TryParse(list[i + 1], out var d) && d is > 0 and <= 365: days = d; i++; break;
                     case "--min-mb" when i + 1 < list.Count && long.TryParse(list[i + 1], out var m) && m > 0: minMb = m; i++; break;
                     case "--limit" when i + 1 < list.Count && int.TryParse(list[i + 1], out var l) && l >= 0: limit = l; i++; break;
                     case "--root" when i + 1 < list.Count: root = list[++i]; break;
@@ -136,7 +203,7 @@ public static class Program
                     default: return new(json, minMb, root, limit, noMsix, $"모르는 옵션 또는 값이 없음: {list[i]}");
                 }
             }
-            return new(json, minMb, root, limit, noMsix, null, app);
+            return new(json, minMb, root, limit, noMsix, null, app, video, all, days);
         }
     }
 
@@ -238,6 +305,13 @@ public sealed record JunkReport
 [JsonSerializable(typeof(LargeFileScanResult))]
 [JsonSerializable(typeof(AppInventoryResult))]
 [JsonSerializable(typeof(LeftoverScanResult))]
+[JsonSerializable(typeof(StartupScanResult))]
+[JsonSerializable(typeof(ScheduledTaskScanResult))]
+[JsonSerializable(typeof(DiskHealthReport))]
+[JsonSerializable(typeof(SystemInfo))]
+[JsonSerializable(typeof(CrashHistory))]
+[JsonSerializable(typeof(UsageHistory))]
+[JsonSerializable(typeof(DnsReport))]
 internal sealed partial class ScanJson : JsonSerializerContext
 {
     /// <summary>한글을 이스케이프하지 않는 출력용</summary>
