@@ -57,17 +57,23 @@ public sealed class StartupManager
     /// </summary>
     public ChangeOutcome Undo(string changeId, StartupRoots? roots = null)
     {
+        Reconcile(roots);
         var record = _journal.Undoable().FirstOrDefault(r => r.Id == changeId);
         if (record is null) return ChangeOutcome.Refused("되돌릴 수 있는 기록이 없음");
         if (record.Kind != ChangeKind.startup) return ChangeOutcome.Refused("시작 프로그램 기록이 아님");
         var scan = new StartupScanner(roots).Scan();
         var item = scan.Item(record.Target);
         if (item is null) return ChangeOutcome.Refused("항목이 사라짐 — 되돌릴 것이 없음");
+        // 기록의 값 이름은 대조용으로만 쓰고, 실제로 쓰는 이름은 방금 스캔한 항목의 이름이다
+        if (!string.Equals(record.ValueName, item.Name, StringComparison.OrdinalIgnoreCase)) return ChangeOutcome.Refused("기록과 항목 이름이 다름");
+        if (item.RequiresAdmin || !item.CanToggle) return ChangeOutcome.Refused("바꿀 수 없는 항목");
         if (scan.Roots.ApprovedFor(item.Source) is not { } target) return ChangeOutcome.Refused("켬/끔 값의 위치를 알 수 없음");
         string location = (target.Root.Hive == Microsoft.Win32.RegistryHive.CurrentUser ? "HKCU\\" : "HKLM\\") + target.ApprovedKey;
         if (!string.Equals(location, record.Location, StringComparison.OrdinalIgnoreCase)) return ChangeOutcome.Refused("기록과 위치가 다름");
         if (StartupApprovedValue.ToHex(item.ApprovedRaw) != record.After) return ChangeOutcome.Refused("그 뒤에 다시 바뀌어 되돌리지 않음");
-        byte[] restore = StartupApprovedValue.FromHex(record.Before) ?? StartupApprovedValue.Enabled();
+        byte[] restore;
+        try { restore = StartupApprovedValue.FromHex(record.Before) ?? StartupApprovedValue.Enabled(); }
+        catch (FormatException) { return ChangeOutcome.Refused("기록이 손상됨(원래 값을 읽을 수 없음)"); }
         return Apply(new ChangeRecord
         {
             Id = ChangeJournal.NewId(),
@@ -76,12 +82,33 @@ public sealed class StartupManager
             Target = record.Target,
             Display = record.Display,
             Location = record.Location,
-            ValueName = record.ValueName,
+            ValueName = item.Name,
             Before = record.After,
             After = StartupApprovedValue.ToHex(restore),
             UndoOf = record.Id,
             Note = record.Before == "absent" ? "원래 값이 없었음 — 같은 뜻인 켜짐 값으로 되돌림" : null,
         }, target.Root.Hive, target.ApprovedKey, item.ApprovedRaw, restore);
+    }
+
+    /// <summary>
+    /// 결과 줄 없이 pending으로 남은 기록을 정리한다: 지금 값이 기록의 After면 done(되돌릴 수 있게), Before면 failed. 정리한 개수.
+    /// </summary>
+    public int Reconcile(StartupRoots? roots = null)
+    {
+        var pending = _journal.Pending().Where(r => r.Kind == ChangeKind.startup).ToList();
+        if (pending.Count == 0) return 0;
+        var scan = new StartupScanner(roots).Scan();
+        int n = 0;
+        foreach (var r in pending)
+        {
+            if (scan.Item(r.Target) is not { } item || !string.Equals(r.ValueName, item.Name, StringComparison.OrdinalIgnoreCase)) continue;
+            string now = StartupApprovedValue.ToHex(item.ApprovedRaw);
+            string? status = now == r.After ? "done" : now == r.Before ? "failed" : null;
+            if (status is null) continue;
+            try { _journal.Append(r with { Status = status, Note = "결과 줄이 없어 나중에 값을 확인해 정리함" }); n++; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { break; }
+        }
+        return n;
     }
 
     private ChangeOutcome Apply(ChangeRecord record, Microsoft.Win32.RegistryHive hive, string key, byte[]? expected, byte[] value)

@@ -44,6 +44,7 @@ internal static class PcCareText
             o.WriteLine($"{(t.Enabled ? "사용" : "사용 안 함"),-6} {(t.IsSystem ? "[시스템] " : "")}{t.Path}");
             o.WriteLine($"       트리거: {(t.Triggers.Count == 0 ? "-" : string.Join(" / ", t.Triggers))}");
             o.WriteLine($"       실행: {t.Executable ?? string.Join(", ", t.Actions.Select(a => a.Path ?? a.ClassId ?? a.Kind))}  · 게시자 {t.Publisher ?? t.Author ?? "모름"}");
+            o.WriteLine($"       계정: {t.RunAs ?? t.RunAsGroup ?? "모름"}{(t.RunLevel is null ? "" : " · " + t.RunLevel)} · {(t.CanToggle ? "켜고 끌 수 있음" : t.Note)}");
         }
         o.WriteLine();
         o.WriteLine($"{r.Tasks.Count}개 · 사용자 작업 {r.Tasks.Count(t => !t.IsSystem)} · Windows 시스템 작업 {r.Tasks.Count(t => t.IsSystem)}(끄지 않음{(all ? "" : ", --all로 보기")})");

@@ -36,6 +36,8 @@ jobs:
       # VHD를 만들어 캐시 폴더 안에 마운트하는 시험(diskpart, 관리자)과 Cloud Files 가짜 동기화 루트 시험은 건너뛰지 않는다
       SWEEPLY_TEST_VHD: "1"
       SWEEPLY_REQUIRE_CLOUDFILES: "1"
+      # 최고 권한 · 그룹 작업(관리자만 등록 가능)을 만들어 PC 관리가 켜고 끄지 않는지 보는 시험도 건너뛰지 않는다
+      SWEEPLY_REQUIRE_ADMIN_TASKS: "1"
     steps:
       - uses: actions/checkout@v4
 

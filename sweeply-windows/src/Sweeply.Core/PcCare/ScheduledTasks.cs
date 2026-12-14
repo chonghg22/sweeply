@@ -1,3 +1,4 @@
+using System.Security.Principal;
 using System.Text.Json.Serialization;
 using System.Xml.Linq;
 
@@ -32,6 +33,13 @@ public sealed record ScheduledTaskItem
     public DateTimeOffset? LastRun { get; init; }
     public DateTimeOffset? NextRun { get; init; }
     public int? LastResult { get; init; }
+    /// <summary>실행 계정(Principal/UserId) · 그룹 · 실행 수준 · 로그온 방식</summary>
+    public string? RunAs { get; init; }
+    public string? RunAsGroup { get; init; }
+    public string? RunLevel { get; init; }
+    public string? LogonType { get; init; }
+    /// <summary>현재 사용자 계정으로, 최고 권한 없이 실행되는 작업인지(이것만 켜고 끌 수 있다)</summary>
+    public bool OwnedByCurrentUser { get; init; }
     public required bool CanToggle { get; init; }
     public string? Note { get; init; }
     /// <summary>바꾸기 직전 비교용(동작 요약)</summary>
@@ -138,7 +146,8 @@ public sealed class ScheduledTaskScanner(string root = "\\", string? systemPrefi
         string? xml = t.GetXml(out var x) >= 0 ? x : null;
         var def = TaskXml.Parse(xml);
         string? exe = def.Actions.FirstOrDefault(a => a.Kind == "exec")?.Path is { } p ? CommandLine.ExecutablePath(Quote(p)) : null;
-        bool isSystem = path.StartsWith(SystemPrefix, StringComparison.OrdinalIgnoreCase);
+        bool isSystem = TaskPaths.IsUnder(path, SystemPrefix) || TaskPaths.IsUnder(path, WindowsSystemPrefix);
+        var (mine, ownerNote) = TaskOwnership.Check(def.Principal, CurrentUser.Value);
         return new ScheduledTaskItem
         {
             Id = path,
@@ -158,10 +167,20 @@ public sealed class ScheduledTaskScanner(string root = "\\", string? systemPrefi
             LastRun = FromOleDate(lastRun),
             NextRun = FromOleDate(nextRun),
             LastResult = lastResult,
-            CanToggle = !isSystem,
-            Note = isSystem ? "Windows 시스템 작업 — 끄지 않습니다." : null,
+            RunAs = def.Principal.UserId,
+            RunAsGroup = def.Principal.GroupId,
+            RunLevel = def.Principal.RunLevel,
+            LogonType = def.Principal.LogonType,
+            OwnedByCurrentUser = mine,
+            CanToggle = !isSystem && mine,
+            Note = isSystem ? "Windows 시스템 작업 — 끄지 않습니다." : ownerNote,
         };
     }
+
+    private static readonly Lazy<SecurityIdentifier?> CurrentUser = new(() =>
+    {
+        try { using var id = WindowsIdentity.GetCurrent(); return id.User; } catch (System.Security.SecurityException) { return null; }
+    });
 
     private static string Quote(string p) => p.StartsWith('"') ? p : "\"" + p.Trim('"') + "\"";
 
@@ -178,13 +197,16 @@ internal static class TaskXml
 {
     private static readonly XNamespace Ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
 
-    public sealed record Definition(IReadOnlyList<string> Triggers, IReadOnlyList<TaskAction> Actions, string? Author, string? Description, bool Hidden);
+    public sealed record Definition(IReadOnlyList<string> Triggers, IReadOnlyList<TaskAction> Actions, string? Author, string? Description, bool Hidden,
+        TaskPrincipalInfo Principal);
+
+    private static readonly TaskPrincipalInfo NoPrincipal = new(null, null, null, null);
 
     public static Definition Parse(string? xml)
     {
-        if (string.IsNullOrEmpty(xml)) return new([], [], null, null, false);
+        if (string.IsNullOrEmpty(xml)) return new([], [], null, null, false, NoPrincipal);
         XDocument doc;
-        try { doc = XDocument.Parse(xml); } catch (System.Xml.XmlException) { return new([], [], null, null, false); }
+        try { doc = XDocument.Parse(xml); } catch (System.Xml.XmlException) { return new([], [], null, null, false, NoPrincipal); }
         var task = doc.Root!;
         var reg = task.Element(Ns + "RegistrationInfo");
         var triggers = task.Element(Ns + "Triggers")?.Elements().Select(Describe).ToList() ?? [];
@@ -195,8 +217,15 @@ internal static class TaskXml
             var other => new TaskAction(other, null, null, null),
         }).ToList() ?? [];
         bool hidden = string.Equals(task.Element(Ns + "Settings")?.Element(Ns + "Hidden")?.Value, "true", StringComparison.OrdinalIgnoreCase);
-        return new(triggers, actions, reg?.Element(Ns + "Author")?.Value.Trim(), reg?.Element(Ns + "Description")?.Value.Trim(), hidden);
+        // 동작이 쓰는 Principal(Actions@Context)을, 없으면 첫 Principal을 본다
+        string? context = task.Element(Ns + "Actions")?.Attribute("Context")?.Value;
+        var principals = task.Element(Ns + "Principals")?.Elements(Ns + "Principal").ToList() ?? [];
+        var pr = principals.FirstOrDefault(x => context is not null && x.Attribute("id")?.Value == context) ?? principals.FirstOrDefault();
+        var principal = pr is null ? NoPrincipal : new TaskPrincipalInfo(V(pr, "UserId"), V(pr, "GroupId"), V(pr, "RunLevel"), V(pr, "LogonType"));
+        return new(triggers, actions, reg?.Element(Ns + "Author")?.Value.Trim(), reg?.Element(Ns + "Description")?.Value.Trim(), hidden, principal);
     }
+
+    private static string? V(XElement e, string name) => e.Element(Ns + name)?.Value.Trim() is { Length: > 0 } v ? v : null;
 
     private static string Describe(XElement t)
     {
@@ -237,10 +266,63 @@ internal static class TaskSchedulerSession
     }
 }
 
+/// <summary>작업 정의의 실행 계정(Principal)</summary>
+public sealed record TaskPrincipalInfo(string? UserId, string? GroupId, string? RunLevel, string? LogonType);
+
+/// <summary>
+/// 켜고 끌 수 있는 작업인지: 실행 계정이 현재 사용자 SID와 같고, 그룹 작업이 아니고, 최고 권한(HighestAvailable)이 아니고,
+/// 서비스 계정 로그온이 아닐 때만. 나머지는 '관리자 필요' 또는 '다른 사용자'로 표시하고 바꾸지 않는다(ACL에만 기대지 않는다).
+/// </summary>
+internal static class TaskOwnership
+{
+    public static (bool Mine, string? Reason) Check(TaskPrincipalInfo p, SecurityIdentifier? current)
+    {
+        if (current is null) return (false, "현재 사용자를 확인할 수 없어 바꾸지 않습니다.");
+        if (p.GroupId is not null) return (false, "그룹 작업 — 관리자 필요(바꾸지 않습니다).");
+        if (p.UserId is null) return (false, "실행 계정을 알 수 없어 바꾸지 않습니다.");
+        var sid = Resolve(p.UserId);
+        if (sid is null) return (false, "실행 계정을 알 수 없어 바꾸지 않습니다.");
+        if (!sid.Equals(current))
+        {
+            if (sid.IsWellKnown(WellKnownSidType.LocalSystemSid) || sid.IsWellKnown(WellKnownSidType.LocalServiceSid)
+                || sid.IsWellKnown(WellKnownSidType.NetworkServiceSid) || sid.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid))
+                return (false, "시스템 계정 작업 — 관리자 필요(바꾸지 않습니다).");
+            return (false, "다른 사용자의 작업 — 바꾸지 않습니다.");
+        }
+        if (string.Equals(p.RunLevel, "HighestAvailable", StringComparison.OrdinalIgnoreCase))
+            return (false, "최고 권한으로 실행되는 작업 — 관리자 필요(바꾸지 않습니다).");
+        if (p.LogonType is { } lt && (lt.Equals("ServiceAccount", StringComparison.OrdinalIgnoreCase) || lt.Equals("Group", StringComparison.OrdinalIgnoreCase)))
+            return (false, "서비스 계정 작업 — 관리자 필요(바꾸지 않습니다).");
+        return (true, null);
+    }
+
+    internal static SecurityIdentifier? Resolve(string userId)
+    {
+        try
+        {
+            if (userId.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase)) return new SecurityIdentifier(userId);
+            return (SecurityIdentifier)new NTAccount(userId).Translate(typeof(SecurityIdentifier));
+        }
+        catch (Exception e) when (e is IdentityNotMappedException or ArgumentException or SystemException) { return null; }
+    }
+}
+
+/// <summary>작업 경로 검사</summary>
+internal static class TaskPaths
+{
+    /// <summary><c>\</c>로 시작하는 절대 경로이고, 빈 성분 · <c>.</c> · <c>..</c> · <c>/</c>가 없을 때만</summary>
+    public static bool IsAbsolute(string? p) =>
+        p is { Length: > 1 } && p[0] == '\\' && !p.EndsWith('\\') && !p.Contains('/') && !p.Contains('\0')
+        && p[1..].Split('\\').All(seg => seg.Length > 0 && seg is not "." and not ".." && seg.Trim().Length == seg.Length);
+
+    public static bool IsUnder(string path, string prefix) => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+}
+
 /// <summary>
 /// 사용자 예약 작업 사용 / 사용 안 함 전환(삭제 없음)과 되돌리기. 입구는 "스캔 결과 + 작업 ID"뿐이다.
-/// 시스템 작업(<c>\Microsoft\</c> 아래)은 거부한다. 바꾸기 직전에 작업을 다시 읽어 동작이 스캔 때와 같은지 확인하고,
-/// 원래 상태를 되돌리기 기록에 먼저 적는다. 권한이 없는 작업(관리자 · 다른 사용자가 만든 것)은 Windows가 거부한다.
+/// 시스템 작업(<c>\Microsoft\</c> 아래)과 현재 사용자 소유가 아닌 작업(다른 사용자 · 그룹 · 최고 권한 · 서비스 계정)은 거부한다.
+/// 바꾸기 직전에 작업을 다시 열어 <b>실제 경로</b>(대소문자 무시)와 실행 계정을 다시 검사하고, 동작이 스캔 때와 같은지 확인하고,
+/// 원래 상태를 되돌리기 기록에 먼저 적는다.
 /// </summary>
 public sealed class ScheduledTaskManager
 {
@@ -251,26 +333,74 @@ public sealed class ScheduledTaskManager
     public ChangeOutcome SetEnabled(ScheduledTaskScanResult scan, string taskId, bool enable)
     {
         if (scan.Task(taskId) is not { } seen) return ChangeOutcome.Refused("스캔 결과에 없는 작업");
-        if (seen.IsSystem || !seen.CanToggle || IsUnder(seen.Path, scan.SystemPrefix) || IsUnder(seen.Path, ScheduledTaskScanner.WindowsSystemPrefix))
+        if (!TaskPaths.IsAbsolute(seen.Path)) return ChangeOutcome.Refused("작업 경로가 올바르지 않음");
+        if (seen.IsSystem || TaskPaths.IsUnder(seen.Path, scan.SystemPrefix) || TaskPaths.IsUnder(seen.Path, ScheduledTaskScanner.WindowsSystemPrefix))
             return ChangeOutcome.Refused("Windows 시스템 작업은 끄지 않음");
-        if (!IsUnder(seen.Path, scan.Root.EndsWith('\\') ? scan.Root : scan.Root + "\\")) return ChangeOutcome.Refused("스캔한 폴더 밖의 작업");
-        return Toggle(seen.Path, seen.Name, enable, expectedFingerprint: seen.Fingerprint, expectedEnabled: seen.Enabled, undoOf: null);
+        if (!seen.CanToggle) return ChangeOutcome.Refused(seen.Note ?? "바꿀 수 없는 작업");
+        if (!TaskPaths.IsUnder(seen.Path, scan.Root.EndsWith('\\') ? scan.Root : scan.Root + "\\")) return ChangeOutcome.Refused("스캔한 폴더 밖의 작업");
+        return Toggle(seen.Path, seen.Name, enable, scan.SystemPrefix, expectedFingerprint: seen.Fingerprint, expectedEnabled: seen.Enabled, undoOf: null);
     }
 
-    public ChangeOutcome Undo(string changeId)
+    /// <summary>
+    /// 기록 하나를 되돌린다. 기록은 변조될 수 있으므로 경로는 절대 경로만 받고, 연 작업의 실제 경로 · 실행 계정을 다시 검사한다.
+    /// <paramref name="systemPrefix"/>는 시험이 시스템 폴더를 바꿔 끼울 때만 준다(<c>\Microsoft\</c>는 항상 거부).
+    /// </summary>
+    public ChangeOutcome Undo(string changeId, string? systemPrefix = null)
     {
+        Reconcile(systemPrefix);
         var record = _journal.Undoable().FirstOrDefault(r => r.Id == changeId);
         if (record is null) return ChangeOutcome.Refused("되돌릴 수 있는 기록이 없음");
         if (record.Kind != ChangeKind.scheduledTask) return ChangeOutcome.Refused("예약 작업 기록이 아님");
-        if (IsUnder(record.Target, ScheduledTaskScanner.WindowsSystemPrefix)) return ChangeOutcome.Refused("Windows 시스템 작업은 바꾸지 않음");
-        bool restore = record.Before == "enabled";
-        return Toggle(record.Target, record.Display, restore, expectedFingerprint: null, expectedEnabled: record.After == "enabled", undoOf: record.Id);
+        if (!TaskPaths.IsAbsolute(record.Target)) return ChangeOutcome.Refused("기록의 작업 경로가 올바르지 않음");
+        if (TaskPaths.IsUnder(record.Target, ScheduledTaskScanner.WindowsSystemPrefix)) return ChangeOutcome.Refused("Windows 시스템 작업은 바꾸지 않음");
+        if (record.Before is not ("enabled" or "disabled") || record.After is not ("enabled" or "disabled") || record.Before == record.After)
+            return ChangeOutcome.Refused("기록이 손상됨");
+        return Toggle(record.Target, record.Display, record.Before == "enabled", systemPrefix ?? ScheduledTaskScanner.WindowsSystemPrefix,
+            expectedFingerprint: null, expectedEnabled: record.After == "enabled", undoOf: record.Id);
     }
 
-    private static bool IsUnder(string path, string prefix) => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
-
-    private ChangeOutcome Toggle(string path, string display, bool enable, string? expectedFingerprint, bool expectedEnabled, string? undoOf)
+    /// <summary>
+    /// 결과 줄을 못 쓴(pending으로 남은) 기록을 마저 정리한다: 지금 상태가 기록의 After면 done(되돌릴 수 있게), Before면 failed.
+    /// 정리한 개수를 돌려준다.
+    /// </summary>
+    public int Reconcile(string? systemPrefix = null)
     {
+        var pending = _journal.Pending().Where(r => r.Kind == ChangeKind.scheduledTask).ToList();
+        if (pending.Count == 0) return 0;
+        int fixedCount = 0;
+        try
+        {
+            var states = ComSupport.RunMta(() =>
+            {
+                var service = TaskSchedulerSession.Connect();
+                ComSupport.Check(service.GetFolder("\\", out var root), "작업 폴더 열기");
+                var map = new Dictionary<string, bool?>();
+                foreach (var r in pending)
+                {
+                    bool? enabled = null;
+                    if (TaskPaths.IsAbsolute(r.Target) && root!.GetTask(r.Target, out var t) >= 0 && t is not null && t.GetEnabled(out short e) >= 0)
+                        enabled = e != 0;
+                    map[r.Id] = enabled;
+                }
+                return map;
+            });
+            foreach (var r in pending)
+            {
+                if (states[r.Id] is not { } on) continue;
+                string now = on ? "enabled" : "disabled";
+                string? status = now == r.After ? "done" : now == r.Before ? "failed" : null;
+                if (status is null) continue;
+                _journal.Append(r with { Status = status, Note = "결과 줄이 없어 나중에 상태를 확인해 정리함" });
+                fixedCount++;
+            }
+        }
+        catch (Exception e) when (e is ComCallException or IOException or UnauthorizedAccessException) { }
+        return fixedCount;
+    }
+
+    private ChangeOutcome Toggle(string path, string display, bool enable, string systemPrefix, string? expectedFingerprint, bool expectedEnabled, string? undoOf)
+    {
+        if (!TaskPaths.IsAbsolute(path)) return ChangeOutcome.Refused("작업 경로가 올바르지 않음");
         try
         {
             return ComSupport.RunMta(() =>
@@ -279,7 +409,14 @@ public sealed class ScheduledTaskManager
                 ComSupport.Check(service.GetFolder("\\", out var root), "작업 폴더 열기");
                 int hr = root!.GetTask(path, out var task);
                 if (hr < 0 || task is null) return ChangeOutcome.Refused("작업이 사라짐(다시 스캔하세요)");
-                var now = new ScheduledTaskScanner().Read(task, "")!;
+                var now = new ScheduledTaskScanner("\\", systemPrefix).Read(task, "");
+                if (now is null) return ChangeOutcome.Refused("작업을 다시 읽을 수 없음");
+                // 연 작업의 실제 경로로 다시 검사한다(상대 경로 · 대소문자 변형 · 기록 변조 대비)
+                if (!TaskPaths.IsAbsolute(now.Path) || !string.Equals(now.Path, path, StringComparison.OrdinalIgnoreCase))
+                    return ChangeOutcome.Refused("작업 경로가 기록과 다름");
+                if (now.IsSystem || TaskPaths.IsUnder(now.Path, ScheduledTaskScanner.WindowsSystemPrefix) || TaskPaths.IsUnder(now.Path, systemPrefix))
+                    return ChangeOutcome.Refused("Windows 시스템 작업은 바꾸지 않음");
+                if (!now.CanToggle) return ChangeOutcome.Refused(now.Note ?? "바꿀 수 없는 작업");
                 if (expectedFingerprint is not null && now.Fingerprint != expectedFingerprint) return ChangeOutcome.Refused("작업 내용이 바뀜(다시 스캔하세요)");
                 if (now.Enabled != expectedEnabled)
                     return undoOf is null ? ChangeOutcome.Refused("그 사이 상태가 바뀜(다시 스캔하세요)") : ChangeOutcome.Refused("그 뒤에 다시 바뀌어 되돌리지 않음");
@@ -287,8 +424,8 @@ public sealed class ScheduledTaskManager
 
                 var record = new ChangeRecord
                 {
-                    Id = ChangeJournal.NewId(), At = DateTimeOffset.Now, Kind = ChangeKind.scheduledTask, Target = path, Display = display,
-                    Location = path, Before = now.Enabled ? "enabled" : "disabled", After = enable ? "enabled" : "disabled", UndoOf = undoOf,
+                    Id = ChangeJournal.NewId(), At = DateTimeOffset.Now, Kind = ChangeKind.scheduledTask, Target = now.Path, Display = display,
+                    Location = now.Path, Before = now.Enabled ? "enabled" : "disabled", After = enable ? "enabled" : "disabled", UndoOf = undoOf,
                 };
                 try { _journal.Append(record); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -297,10 +434,10 @@ public sealed class ScheduledTaskManager
                 }
                 hr = task.PutEnabled(enable ? TaskSchedulerCom.VARIANT_TRUE : TaskSchedulerCom.VARIANT_FALSE);
                 string? error = hr >= 0 ? null : hr == ComSupport.E_ACCESSDENIED ? "권한 없음(관리자 · 다른 사용자가 만든 작업)" : $"바꿀 수 없음(0x{hr:X8})";
-                if (error is null && (root.GetTask(path, out var again) < 0 || again is null || again.GetEnabled(out short e2) < 0 || (e2 != 0) != enable))
+                if (error is null && (root.GetTask(now.Path, out var again) < 0 || again is null || again.GetEnabled(out short e2) < 0 || (e2 != 0) != enable))
                     error = "바꾼 뒤 확인에 실패";
                 try { _journal.Append(record with { Status = error is null ? "done" : "failed", Note = error }); }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* pending으로 남고 Reconcile이 나중에 정리한다 */ }
                 return error is null ? new ChangeOutcome(true, null, record.Id) : ChangeOutcome.Refused(error);
             });
         }

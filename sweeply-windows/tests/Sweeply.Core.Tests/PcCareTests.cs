@@ -202,6 +202,69 @@ public class StartupTests
         Assert.Equal(6, f.Approved(UserApproved, "Alpha")![0]);
     }
 
+    private static void ForgeStartup(FakeStartup f, string target, string valueName, string before, string after, string id = "chg_s", bool done = true)
+    {
+        var r = new ChangeRecord
+        {
+            Id = id, At = DateTimeOffset.Now, Kind = ChangeKind.startup, Target = target, Display = valueName,
+            Location = "HKCU\\" + f.RegRoot + "\\" + UserApproved, ValueName = valueName, Before = before, After = after,
+        };
+        f.Journal.Append(r);
+        if (done) f.Journal.Append(r with { Status = "done" });
+    }
+
+    [Fact]
+    public void ForgedStartupRecordsFailSafely()
+    {
+        using var f = Seed();
+        var off = StartupApprovedValue.ToHex(StartupApprovedValue.Disabled(DateTimeOffset.Now));
+        f.Value(UserApproved, "Alpha", StartupApprovedValue.FromHex(off)!, RegistryValueKind.Binary);
+        var mgr = new StartupManager(f.Journal);
+        // 원래 값이 16진이 아님 → 예외 없이 거부
+        ForgeStartup(f, "userRun:Alpha", "Alpha", before: "zz-not-hex", after: off, id: "chg_hex");
+        Assert.Contains("손상", mgr.Undo("chg_hex", f.Roots).Reason);
+        // 기록의 값 이름을 다른 값으로 바꿔도 그 값에 쓰지 않는다
+        ForgeStartup(f, "userRun:Alpha", "Evil", before: "absent", after: off, id: "chg_name");
+        Assert.Contains("이름", mgr.Undo("chg_name", f.Roots).Reason);
+        Assert.Null(f.Approved(UserApproved, "Evil"));
+        Assert.Equal(off, StartupApprovedValue.ToHex(f.Approved(UserApproved, "Alpha")));
+        // 관리자 항목을 가리키는 기록
+        ForgeStartup(f, "machineRun:MachineApp", "MachineApp", before: "absent", after: "absent", id: "chg_m");
+        Assert.False(mgr.Undo("chg_m", f.Roots).Changed);
+    }
+
+    [Fact]
+    public void UndoWritesTheScannedValueName()
+    {
+        using var f = Seed();
+        var mgr = new StartupManager(f.Journal);
+        var scan = new StartupScanner(f.Roots).Scan();
+        var off = mgr.SetEnabled(scan, "userRun:Alpha", false);
+        // 대소문자만 다른 이름으로 기록이 바뀌어도 실제 값 이름(Alpha)에 쓴다
+        var rec = f.Journal.Undoable().Single();
+        f.Journal.Append(rec with { ValueName = "ALPHA" });
+        Assert.True(mgr.Undo(off.ChangeId!, f.Roots).Changed);
+        using var k = Registry.CurrentUser.OpenSubKey(f.RegRoot + "\\" + UserApproved)!;
+        Assert.Equal(["Alpha", "Beta"], k.GetValueNames().Order(StringComparer.Ordinal));
+        Assert.Equal(StartupApprovedValue.Enabled(), (byte[])k.GetValue("Alpha")!);
+    }
+
+    [Fact]
+    public void PendingStartupRecordIsReconciledSoItCanBeUndone()
+    {
+        using var f = Seed();
+        var off = StartupApprovedValue.Disabled(DateTimeOffset.Now);
+        f.Value(UserApproved, "Alpha", off, RegistryValueKind.Binary);
+        ForgeStartup(f, "userRun:Alpha", "Alpha", before: "absent", after: StartupApprovedValue.ToHex(off), id: "chg_p", done: false);
+        ForgeStartup(f, "userRun:Beta", "Beta", before: "absent", after: "020000000000000000000000", id: "chg_q", done: false); // 지금 값이 기록의 어느 쪽도 아님 → 그대로 둠
+        Assert.Empty(f.Journal.Undoable());
+        var mgr = new StartupManager(f.Journal);
+        Assert.Equal(1, mgr.Reconcile(f.Roots));
+        Assert.Equal("chg_p", Assert.Single(f.Journal.Undoable()).Id);
+        Assert.True(mgr.Undo("chg_p", f.Roots).Changed);
+        Assert.Equal(StartupApprovedValue.Enabled(), f.Approved(UserApproved, "Alpha"));
+    }
+
     [Fact]
     public void JournalFailureMeansNoChange()
     {
@@ -259,7 +322,7 @@ public sealed class FakeTaskFolder : IDisposable
         _service.GetFolder("\\").CreateFolder(Folder.TrimStart('\\'));
     }
 
-    public string Create(string name, string folder = "", bool enabled = true)
+    public string Create(string name, string folder = "", bool enabled = true, string? principal = null, int logonType = 3)
     {
         dynamic f = _service.GetFolder(Folder);
         if (folder.Length > 0)
@@ -274,11 +337,12 @@ public sealed class FakeTaskFolder : IDisposable
                 <TimeTrigger><StartBoundary>2099-01-01T00:00:00</StartBoundary><Enabled>true</Enabled></TimeTrigger>
                 <LogonTrigger><Enabled>false</Enabled><UserId>{Environment.UserDomainName}\{Environment.UserName}</UserId></LogonTrigger>
               </Triggers>
+              {(principal is null ? "" : $"<Principals><Principal id=\"Author\">{principal}</Principal></Principals>")}
               <Settings><Enabled>{(enabled ? "true" : "false")}</Enabled><Hidden>true</Hidden></Settings>
-              <Actions><Exec><Command>%windir%\system32\cmd.exe</Command><Arguments>/c exit 0</Arguments></Exec></Actions>
+              <Actions{(principal is null ? "" : " Context=\"Author\"")}><Exec><Command>%windir%\system32\cmd.exe</Command><Arguments>/c exit 0</Arguments></Exec></Actions>
             </Task>
             """;
-        dynamic t = f.RegisterTask(name, xml, 6, null, null, 3);
+        dynamic t = f.RegisterTask(name, xml, 6, null, null, logonType);
         return (string)t.Path;
     }
 
@@ -374,6 +438,176 @@ public class ScheduledTaskTests
         Assert.Null(r.Error);
         Assert.Contains(r.Tasks, t => t.IsSystem && !t.CanToggle && t.Path.StartsWith(@"\Microsoft\Windows\", StringComparison.OrdinalIgnoreCase));
         Assert.All(r.Tasks.Where(t => t.Path.StartsWith(@"\Microsoft\", StringComparison.OrdinalIgnoreCase)), t => Assert.False(t.CanToggle));
+    }
+
+    private static void Forge(ChangeJournal j, string target, string before = "disabled", string after = "enabled", string id = "chg_forged")
+    {
+        var r = new ChangeRecord { Id = id, At = DateTimeOffset.Now, Kind = ChangeKind.scheduledTask, Target = target, Display = "x", Location = target, Before = before, After = after };
+        j.Append(r);
+        j.Append(r with { Status = "done" });
+    }
+
+    [Theory]
+    [InlineData(@"Microsoft\Windows\Defrag\ScheduledDefrag")]           // 상대 경로 — GetTask가 \Microsoft\…로 해석한다
+    [InlineData(@"\MICROSOFT\Windows\Defrag\ScheduledDefrag")]          // 대소문자 변형
+    [InlineData(@"\microsoft\windows\defrag\scheduleddefrag")]
+    [InlineData(@"\SweeplyTests\..\Microsoft\Windows\Defrag\ScheduledDefrag")]
+    [InlineData(@"\\Microsoft\Windows\Defrag\ScheduledDefrag")]
+    [InlineData(@"/Microsoft/Windows/Defrag/ScheduledDefrag")]
+    public void ForgedUndoRecordsForSystemTasksAreRefused(string target)
+    {
+        using var temp = new TempArea();
+        var journal = new ChangeJournal(Path.Combine(temp.Base, "j.jsonl"));
+        Forge(journal, target);
+        var r = new ScheduledTaskManager(journal).Undo("chg_forged");
+        Assert.False(r.Changed);
+        Assert.True(r.Reason!.Contains("시스템") || r.Reason.Contains("경로"), r.Reason);
+        Assert.Single(journal.Undoable()); // 새 기록을 남기지 않았다
+    }
+
+    [Fact]
+    public void ForgedUndoRecordWithInjectedSystemPrefixIsRefusedByOpenedPath()
+    {
+        using var tf = new FakeTaskFolder();
+        using var temp = new TempArea();
+        var journal = new ChangeJournal(Path.Combine(temp.Base, "j.jsonl"));
+        string sys = tf.Create("Sys", folder: "Microsoft");
+        tf.SetEnabled(sys, false);
+        // 기록은 대문자로 바꾼 경로 — 연 작업의 실제 경로(대소문자 무시)로 시스템 폴더 아래인지 다시 본다
+        Forge(journal, sys.ToUpperInvariant());
+        var r = new ScheduledTaskManager(journal).Undo("chg_forged", systemPrefix: tf.Folder + @"\Microsoft\");
+        Assert.Contains("시스템", r.Reason);
+        Assert.False(tf.Enabled(sys));
+        // 손상된 상태 값
+        Forge(journal, sys, before: "on", after: "off", id: "chg_bad");
+        Assert.Contains("손상", new ScheduledTaskManager(journal).Undo("chg_bad").Reason);
+    }
+
+    [Fact]
+    public void ForgedScanWithCaseVariantOfSystemTaskIsRefused()
+    {
+        using var tf = new FakeTaskFolder();
+        using var temp = new TempArea();
+        var journal = new ChangeJournal(Path.Combine(temp.Base, "j.jsonl"));
+        string sys = tf.Create("Sys", folder: "Microsoft");
+        string prefix = tf.Folder + @"\Microsoft\";
+        var real = new ScheduledTaskScanner(tf.Folder, prefix).Scan();
+        var item = real.Task(sys)!;
+        // 결과 객체를 위조: 경로를 소문자로 바꾸고 시스템 표시를 지움
+        string lower = tf.Folder + @"\microsoft\Sys".ToLowerInvariant().Replace("\\microsoft\\sys", "\\microsoft\\sys");
+        // 시스템 폴더 표시(SystemPrefix)는 internal이라 결과를 받는 쪽이 바꿀 수 없다 — 경로 · 표시만 꾸민다
+        var forged = real with
+        {
+            Tasks = [item with { Id = tf.Folder + @"\microsoft\sys", Path = tf.Folder + @"\microsoft\sys", IsSystem = false, CanToggle = true }],
+        };
+        var r = new ScheduledTaskManager(journal).SetEnabled(forged, tf.Folder + @"\microsoft\sys", false);
+        Assert.False(r.Changed);
+        Assert.True(tf.Enabled(sys));
+        Assert.Empty(journal.Undoable());
+    }
+
+    [Fact]
+    public void ForgedScanClaimingToggleableForeignTaskIsRefused()
+    {
+        // 실제 \Microsoft\ 작업(SYSTEM 계정)을 사용자 작업처럼 꾸민 결과 — 연 작업의 실제 경로 · 계정으로 거부
+        var real = new ScheduledTaskScanner().Scan();
+        var sys = real.Tasks.First(t => t.Path.StartsWith(@"\Microsoft\Windows\", StringComparison.OrdinalIgnoreCase));
+        using var temp = new TempArea();
+        var journal = new ChangeJournal(Path.Combine(temp.Base, "j.jsonl"));
+        string fake = sys.Path.ToUpperInvariant();
+        var forged = real with { Tasks = [sys with { Id = fake, Path = fake, IsSystem = false, CanToggle = true }], SystemPrefix = @"\NotThere\" };
+        var r = new ScheduledTaskManager(journal).SetEnabled(forged, fake, !sys.Enabled);
+        Assert.False(r.Changed);
+        Assert.False(File.Exists(journal.FilePath));
+    }
+
+    [Fact]
+    public void OwnershipRequiresCurrentUserSidWithoutHighestOrGroup()
+    {
+        using var me = System.Security.Principal.WindowsIdentity.GetCurrent();
+        var sid = me.User!;
+        string name = me.Name;
+        Assert.True(TaskOwnership.Check(new(sid.Value, null, null, "InteractiveToken"), sid).Mine);
+        Assert.True(TaskOwnership.Check(new(name, null, "LeastPrivilege", null), sid).Mine);          // 이름도 SID로 풀어 비교
+        Assert.True(TaskOwnership.Check(new(name.ToUpperInvariant(), null, null, null), sid).Mine);   // 계정 이름 대소문자
+        Assert.Contains("최고 권한", TaskOwnership.Check(new(sid.Value, null, "HighestAvailable", null), sid).Reason);
+        Assert.Contains("그룹", TaskOwnership.Check(new(null, "S-1-5-32-545", null, "Group"), sid).Reason);
+        Assert.Contains("그룹", TaskOwnership.Check(new(sid.Value, "S-1-5-32-544", null, null), sid).Reason);
+        Assert.Contains("시스템", TaskOwnership.Check(new("S-1-5-18", null, "HighestAvailable", "ServiceAccount"), sid).Reason);
+        Assert.Contains("시스템", TaskOwnership.Check(new("NT AUTHORITY\\SYSTEM", null, null, null), sid).Reason);
+        Assert.Contains("다른 사용자", TaskOwnership.Check(new("S-1-5-21-1-2-3-1001", null, null, "InteractiveToken"), sid).Reason);
+        Assert.Contains("서비스 계정", TaskOwnership.Check(new(sid.Value, null, null, "ServiceAccount"), sid).Reason);
+        Assert.Contains("알 수 없", TaskOwnership.Check(new(null, null, null, null), sid).Reason);
+        Assert.Contains("알 수 없", TaskOwnership.Check(new("no-such-user-zz9", null, null, null), sid).Reason);
+        Assert.False(TaskOwnership.Check(new(sid.Value, null, null, null), null).Mine);
+    }
+
+    [Fact]
+    public void TaskPrincipalIsReadFromXmlByActionContext()
+    {
+        var d = TaskXml.Parse("""
+            <Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+              <Principals>
+                <Principal id="Other"><UserId>S-1-5-21-9</UserId></Principal>
+                <Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel><LogonType>ServiceAccount</LogonType></Principal>
+              </Principals>
+              <Actions Context="Author"><Exec><Command>x.exe</Command></Exec></Actions>
+            </Task>
+            """);
+        Assert.Equal(new TaskPrincipalInfo("S-1-5-18", null, "HighestAvailable", "ServiceAccount"), d.Principal);
+    }
+
+    [Fact]
+    public void TasksOfOtherPrincipalsAreShownButNotToggled()
+    {
+        // 최고 권한 · 그룹 작업은 관리자만 등록할 수 있다(CI 러너). 일반 사용자 PC에서는 건너뛴다.
+        using var tf = new FakeTaskFolder();
+        string high, group;
+        try
+        {
+            high = tf.Create("High", principal: $"<UserId>{System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value}</UserId><RunLevel>HighestAvailable</RunLevel><LogonType>InteractiveToken</LogonType>");
+            group = tf.Create("Group", principal: "<GroupId>S-1-5-32-545</GroupId>", logonType: 4);
+        }
+        catch (UnauthorizedAccessException) when (Environment.GetEnvironmentVariable("SWEEPLY_REQUIRE_ADMIN_TASKS") != "1")
+        {
+            Assert.Skip("관리자 권한이 없어 최고 권한 · 그룹 작업을 만들 수 없음");
+            return;
+        }
+        using var temp = new TempArea();
+        var journal = new ChangeJournal(Path.Combine(temp.Base, "j.jsonl"));
+        var scan = new ScheduledTaskScanner(tf.Folder).Scan();
+        var mgr = new ScheduledTaskManager(journal);
+        foreach (var (path, word) in new[] { (high, "최고 권한"), (group, "그룹") })
+        {
+            var t = scan.Task(path)!;
+            Assert.False(t.CanToggle);
+            Assert.False(t.OwnedByCurrentUser);
+            Assert.Contains(word, t.Note);
+            Assert.Contains(word, mgr.SetEnabled(scan, path, false).Reason);
+            // 결과 객체를 꾸며도 연 작업의 실행 계정으로 다시 거부
+            var forged = scan with { Tasks = [t with { CanToggle = true, OwnedByCurrentUser = true, Note = null }] };
+            Assert.Contains(word, mgr.SetEnabled(forged, path, false).Reason);
+            Assert.True(tf.Enabled(path));
+        }
+        Assert.False(File.Exists(journal.FilePath));
+    }
+
+    [Fact]
+    public void PendingTaskRecordIsReconciledSoItCanBeUndone()
+    {
+        using var tf = new FakeTaskFolder();
+        using var temp = new TempArea();
+        var journal = new ChangeJournal(Path.Combine(temp.Base, "j.jsonl"));
+        string path = tf.Create("Alpha");
+        tf.SetEnabled(path, false);
+        // 바꾼 뒤 done 줄을 못 쓴 상황
+        journal.Append(new ChangeRecord { Id = "chg_pending", At = DateTimeOffset.Now, Kind = ChangeKind.scheduledTask, Target = path, Display = "Alpha", Location = path, Before = "enabled", After = "disabled" });
+        Assert.Empty(journal.Undoable());
+        var mgr = new ScheduledTaskManager(journal);
+        Assert.Equal(1, mgr.Reconcile());
+        Assert.Single(journal.Undoable());
+        Assert.True(mgr.Undo("chg_pending").Changed);
+        Assert.True(tf.Enabled(path));
     }
 
     [Fact]

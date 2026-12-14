@@ -7,7 +7,7 @@ using Sweeply.Core.Native;
 namespace Sweeply.Core.PcCare;
 
 // 시작 프로그램 켬/끔 값을 쓰는 유일한 곳. 쓰는 것은 HKCU의 Explorer\StartupApproved\{Run, StartupFolder} 아래
-// REG_BINARY 12바이트(02 = 켬, 03 = 끔) 하나뿐이다. Run 키 · 시작 폴더의 항목은 바꾸거나 지우지 않는다.
+// REG_BINARY 12바이트(02 · 06 = 켬, 03 · 07 = 끔) 하나뿐이다. Run 키 · 시작 폴더의 항목은 바꾸거나 지우지 않는다.
 // 저장소 시험(SafetyRulesTests)이 레지스트리 쓰기 API가 Cleaner와 이 파일에만 있는지, 이 파일에 지우기 API가 없는지 확인한다.
 internal static partial class StartupSwitch
 {
@@ -20,7 +20,7 @@ internal static partial class StartupSwitch
     {
         if (hive != RegistryHive.CurrentUser) return "모든 사용자 항목은 관리자 권한이 필요해 바꾸지 않음";
         if (!AllowedKey.IsMatch(approvedKey) || approvedKey.Contains("..", StringComparison.Ordinal)) return "StartupApproved 키가 아님";
-        if (value.Length != 12 || value[0] is not (0x02 or 0x03)) return "켬/끔 값의 모양이 아님";
+        if (value.Length != 12 || value[0] is not (0x02 or 0x03 or 0x06 or 0x07)) return "켬/끔 값의 모양이 아님";
         if (string.IsNullOrEmpty(valueName)) return "값 이름이 없음";
         if (RegistryNative.CheckPath(hive, approvedKey, mustExist: false) is { } bad) return bad;
 

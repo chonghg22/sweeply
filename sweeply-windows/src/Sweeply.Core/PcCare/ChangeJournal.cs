@@ -100,6 +100,10 @@ public sealed class ChangeJournal
         return last.Where(r => r.UndoOf is null && r.Status == "done" && !undone.Contains(r.Id)).OrderByDescending(r => r.At).ToList();
     }
 
+    /// <summary>결과 줄 없이 pending으로 남은 기록(바꾼 뒤 기록을 못 쓴 경우 등)</summary>
+    public IReadOnlyList<ChangeRecord> Pending() =>
+        ReadAll().GroupBy(r => r.Id).Select(g => g.Last()).Where(r => r.Status == "pending").ToList();
+
     public static string NewId() => "chg_" + Guid.NewGuid().ToString("N")[..12];
 }
 

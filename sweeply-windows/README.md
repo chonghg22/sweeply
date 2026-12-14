@@ -106,7 +106,7 @@ sweeply-scan startup|tasks|health|sysinfo|bsod|uptime|dns [--json]   # PC 관리
 | 기능 | 읽는 것 | 바꾸는 것 |
 | --- | --- | --- |
 | 시작 프로그램 | HKCU · HKLM(64 · `WOW6432Node`) `Run` · `RunOnce`, 사용자 · 공용 시작 폴더, `Explorer\StartupApproved\{Run, Run32, StartupFolder}`(작업 관리자와 같은 켬/끔 값). 실행 파일 · 바로 가기 대상의 회사 이름 | **HKCU `StartupApproved\Run` · `StartupApproved\StartupFolder`의 REG_BINARY 12바이트 하나**(끔 `03 00 00 00` + 끈 시각 FILETIME, 켬 `02 00…`). Run 값 · 시작 폴더 파일은 건드리지 않음. HKLM · 공용 시작 폴더는 "관리자 필요" 표시만, RunOnce는 켬/끔 없음 |
-| 예약 작업 | 작업 스케줄러 2.0 COM(숨은 작업 포함): 이름 · 경로 · 트리거 · 동작(실행 파일) · 작성자 · 실행 파일 회사 이름 · 마지막/다음 실행 | 사용자 작업의 `IRegisteredTask.Enabled`만. `\Microsoft\` 아래는 시스템 작업으로 구분하고 끄지 않음. 만들기 · 지우기 · 실행 · 멈추기 COM 메서드는 선언하지 않음(자리 표시) |
+| 예약 작업 | 작업 스케줄러 2.0 COM(숨은 작업 포함): 이름 · 경로 · 트리거 · 동작(실행 파일) · 작성자 · 실행 파일 회사 이름 · 마지막/다음 실행 · 실행 계정(Principal: UserId · GroupId · RunLevel · LogonType) | 현재 사용자 소유 작업의 `IRegisteredTask.Enabled`만. `\Microsoft\` 아래는 시스템 작업으로 구분하고 끄지 않음. 실행 계정이 현재 사용자 SID가 아니거나, 그룹 · 최고 권한(HighestAvailable) · 서비스 계정 작업은 '관리자 필요' · '다른 사용자'로 표시만(ACL에만 기대지 않음). 만들기 · 지우기 · 실행 · 멈추기 COM 메서드는 선언하지 않음(자리 표시) |
 | 디스크 건강 | WMI `MSFT_PhysicalDisk`(건강 · 종류 · 버스), `MSFT_StorageReliabilityCounter`(전원 켜진 시간 · 마모 · 오류 — 보통 관리자 필요, 못 읽으면 "알 수 없음") | 없음 |
 | 시스템 정보 | 레지스트리(`CurrentVersion`, `HARDWARE\DESCRIPTION\System\{CentralProcessor, BIOS}`, 디스플레이 장치 클래스 키), `GlobalMemoryStatusEx` — OS · CPU · RAM · GPU · 메인보드 · BIOS | 없음 |
 | 블루스크린 | System 로그 WER-SystemErrorReporting 1001(원인 코드 · 인자 · 덤프 경로), Kernel-Power 41(원인 코드가 있으면 블루스크린, 없으면 "갑자기 꺼짐"), `%SystemRoot%\Minidump` 목록(관리자 전용이면 안내) | 없음 |
@@ -120,6 +120,7 @@ sweeply-scan startup|tasks|health|sysinfo|bsod|uptime|dns [--json]   # PC 관리
 
 - **쓰는 곳은 두 곳뿐**: `PcCare/StartupSwitch.cs`(`RegCreateKeyEx` · `RegSetValueEx`, HKCU의 `…\Explorer\StartupApproved\(Run|StartupFolder)`만, REG_BINARY 12바이트, 첫 바이트 02/03만, internal)와 `ScheduledTasks.cs`의 `PutEnabled`. 저장소 시험(`SafetyRulesTests`)이 레지스트리 쓰기 API가 Cleaner와 `StartupSwitch.cs` 밖에 없는지, 그 파일에 지우기 API가 없는지, COM 선언에 만들기 · 지우기 · 실행 · 쓰기 메서드 이름이 없는지, `PutEnabled`가 `ScheduledTasks.cs`에만 있는지, CLI가 바꾸는 입구를 부르지 않는지 확인한다.
 - **입구는 "스캔 결과 + 항목 ID"**: `StartupManager.SetEnabled(scan, id, on)` · `ScheduledTaskManager.SetEnabled(scan, taskPath, on)`. 바꾸기 직전에 같은 뿌리를 다시 읽어 명령 · 동작 · 켬/끔 값이 스캔 때와 같을 때만 바꾸고, 쓰기 직전에 지금 값이 기대한 값인지 한 번 더 본다.
+- **기록 · 결과 객체를 믿지 않는다**: 예약 작업은 `\`로 시작하는 절대 경로만 받고(빈 성분 · `.` · `..` · `/` 거부), 바꾸기 직전에 연 작업의 **실제 경로**(대소문자 무시)와 실행 계정으로 시스템 작업 · 소유자를 다시 검사한다. 시작 프로그램 되돌리기는 기록의 값 이름이 아니라 방금 스캔한 항목 이름에 쓰고(기록은 대조용), 손상된 기록(16진이 아닌 값 등)은 예외 없이 거부한다. 결과 줄을 못 쓴 pending 기록은 `Reconcile`(되돌리기 때 자동)이 지금 값과 비교해 done · failed로 정리한다.
 - **되돌리기 기록**: 바꾸기 전에 원래 값을 `%LOCALAPPDATA%\Sweeply\되돌리기\pc-care.jsonl`에 먼저 적고(못 적으면 바꾸지 않음), 끝나면 결과 줄을 덧붙인다. `Undo(changeId)`는 지금 값이 그 기록이 쓴 값과 같을 때만 원래 값으로 돌린다(원래 값이 "없음"이었으면 같은 뜻인 켜짐 값 `02…`를 쓴다 — 값을 지우지 않는다).
 - 레지스트리는 링크(`REG_LINK`)를 따라가지 않고 읽고, 쓸 키 경로에 링크가 있으면 쓰지 않는다.
 - 시험: `HKCU\Software\SweeplyTests\<id>` 아래 가짜 `User · Machine · Machine32\CurrentVersion` 뿌리와 임시 시작 폴더(`StartupRoots`를 주입), 작업 스케줄러 `\SweeplyTests\<id>` 폴더에 만든 작업으로만(시스템 구분은 `systemPrefix` 주입). 끝나면 키 · 작업 · 폴더를 지우고 CI가 남은 것이 없는지 확인한다. 실제 Run 키 · 실제 작업은 바꾸지 않는다.
