@@ -160,7 +160,8 @@ $sha = (Get-Content ($zip + '.sha256')).Split(' ')[0]
    powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Archive .\Sweeply-windows-x64-preview.zip -Sha256 <.sha256 파일의 값>
    ```
 
-3. 제거는 Windows 설정 › 앱 › 설치된 앱에서 Sweeply를 고르거나, 같은 명령에서 `-Archive`·`-Sha256` 대신 `-Uninstall`을 준다(`powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall`). 스크립트는 정해진 사용자 설치 위치만 제거한다.
+3. 업데이트는 새 릴리스의 세 파일을 받아 2번의 같은 명령을 새 파일(새 install.ps1·ZIP·`-Sha256` 값)로 다시 실행한다. 미리 제거하지 않는다. 설치 스크립트는 설치 위치의 `user-install.txt` 표식, 등록 키의 InstallLocation, 폴더 안 파일(Sweeply.exe·sweeply-mcp.exe·install.ps1·user-install.txt)이 모두 자기가 만든 것과 맞을 때만 교체하고, 낯선 파일이 있으면 아무것도 지우지 않고 거부한다. 새 파일은 같은 볼륨의 임시 폴더에 먼저 풀어 확인한다. 설치 위치의 Sweeply.exe·sweeply-mcp.exe가 실행 중이면 강제로 끄지 않고 "닫고 다시 실행"하라며 멈춘다. 파일을 바꾸다 실패하면 이전 파일로 되돌린다. 바꾼 뒤 바로가기와 등록 키(DisplayVersion 포함)를 갱신한다. 설정(`%LOCALAPPDATA%\Sweeply`)과 AI 연결 설정은 건드리지 않는다.
+4. 제거는 Windows 설정 › 앱 › 설치된 앱에서 Sweeply를 고르거나, 같은 명령에서 `-Archive`·`-Sha256` 대신 `-Uninstall`을 준다(`powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall`). 스크립트는 정해진 사용자 설치 위치만 제거한다.
 
 설치 스크립트는 ZIP 해시를 먼저 확인하고, 관리자 토큰이면 거부한다. 설치 위치에 놓은 install.ps1·Sweeply.exe·sweeply-mcp.exe에서는 인터넷에서 받은 표시(Zone.Identifier)를 지운다. 등록되는 제거 명령도 `-ExecutionPolicy Bypass`로 고정 경로의 install.ps1을 실행하므로 Restricted·RemoteSigned PC에서도 설정 앱의 제거가 동작한다. 1차 미리보기는 코드 서명이 없어 처음 실행할 때 SmartScreen 경고("Windows의 PC 보호")가 뜰 수 있다.
 
