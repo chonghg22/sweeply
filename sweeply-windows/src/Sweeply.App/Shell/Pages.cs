@@ -56,6 +56,8 @@ public static class Pages
         new("scan", "", "스마트 스캔", s => new SmartScanPage(s.SmartScan, s.Links),
             Badge: s => s.SmartScan, OnShown: s => s.StartScanOnce())
             { Group = "정리", Rail = "스캔", Color = "#4C6EF5", Description = "안전하게 비울 것만 골라요" },
+        new("storage", "", "저장 공간 분석", s => new StoragePage(s.Storage), Badge: s => s.Storage, OnShown: s => _ = s.Storage.OpenAsync())
+            { Group = "정리", Rail = "공간", Color = "#0CA678", Description = "무엇이 공간을 차지하는지 봐요" },
         new("large", "", "큰 파일 찾기", s => new LargeFilesPage(s.LargeFiles),
             OnShown: s => { if (s.LargeFiles.State == PageState.Idle) _ = s.LargeFiles.ScanAsync(); })
             { Group = "정리", Rail = "큰 파일", Color = "#F76707", Description = "자리 차지하는 파일을 찾아요" },

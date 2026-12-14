@@ -408,19 +408,19 @@ public class PageRegistryTests
     [Fact]
     public void NavigationMatchesTheDraft()
     {
-        Assert.Equal(["home", "scan", "large", "apps", "startup", "tasks", "health", "bsod", "dns", "sysinfo", "ai", "settings"], Pages.All.Select(p => p.Key));
-        Assert.Equal(["홈", "스마트 스캔", "큰 파일 찾기", "앱 제거", "시작 프로그램", "예약 작업", "PC 상태", "블루스크린 기록", "DNS·hosts 점검", "시스템 정보", "AI 연결", "설정"],
+        Assert.Equal(["home", "scan", "storage", "large", "apps", "startup", "tasks", "health", "bsod", "dns", "sysinfo", "ai", "settings"], Pages.All.Select(p => p.Key));
+        Assert.Equal(["홈", "스마트 스캔", "저장 공간 분석", "큰 파일 찾기", "앱 제거", "시작 프로그램", "예약 작업", "PC 상태", "블루스크린 기록", "DNS·hosts 점검", "시스템 정보", "AI 연결", "설정"],
             Pages.All.Select(p => p.Title));
         Assert.Equal(NavPlacement.Footer, Pages.Get("settings").Placement);
         Assert.All(Pages.All.Where(p => p.Key != "settings"), p => Assert.Equal(NavPlacement.Top, p.Placement));
         Assert.Equal(Pages.All.Count, Pages.All.Select(p => p.Key).Distinct().Count());
         // 사이드바 묶음(초안 A): 정리 · 관리 · 점검 · 연결
-        Assert.Equal(["scan", "large", "apps"], Pages.All.Where(p => p.Group == "정리").Select(p => p.Key));
+        Assert.Equal(["scan", "storage", "large", "apps"], Pages.All.Where(p => p.Group == "정리").Select(p => p.Key));
         Assert.Equal(["startup", "tasks"], Pages.All.Where(p => p.Group == "관리").Select(p => p.Key));
         Assert.Equal(["health", "bsod", "dns", "sysinfo"], Pages.All.Where(p => p.Group == "점검").Select(p => p.Key));
         Assert.Equal(["ai"], Pages.All.Where(p => p.Group == "연결").Select(p => p.Key));
         // 홈 타일 10개 = 묶음에 든 기능, 레일 이름은 모두 있다
-        Assert.Equal(10, Pages.All.Count(p => p.OnHome));
+        Assert.Equal(11, Pages.All.Count(p => p.OnHome));
         Assert.All(Pages.All, p => Assert.False(string.IsNullOrEmpty(p.Rail)));
         // PC 관리 기능도 모두 엔진에 연결됐다('곧 나와요' 화면 없음)
         Assert.DoesNotContain(Pages.All, p => !p.Ready);

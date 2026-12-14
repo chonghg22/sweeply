@@ -84,7 +84,7 @@ public static class StorageClassifier
     private const int GroupsPerCategory = 6;
 
     /// <summary>사용자 폴더 바로 아래 개발 도구 폴더</summary>
-    internal static readonly IReadOnlyDictionary<string, (string Label, string Detail)> DevFolders =
+    public static readonly IReadOnlyDictionary<string, (string Label, string Detail)> DevFolders =
         new Dictionary<string, (string, string)>(StringComparer.OrdinalIgnoreCase)
         {
             [".android"] = ("Android 에뮬레이터(.android)", ".android 안의 가상 기기 이미지"),
@@ -279,10 +279,11 @@ public static class StorageClassifier
             LinkCount = scan.LinkCount,
             HardLinkDuplicateBytes = scan.HardLinkDuplicateBytes,
             HasCleanable = ctx.Cleanable is not null,
+            Context = ctx,
             Notes = notes,
             Threads = scan.Threads,
             Hdd = scan.Hdd,
-            RootFolders = (scan.Tree.Children ?? []).Select(c => new StorageFolderSize(c.Name, Path.Combine(root, c.Name), c.Bytes, c.Files, c.Denied,
+            RootFolders = (scan.Tree.Children ?? []).Select(c => new StorageRootFolder(c.Name, Path.Combine(root, c.Name), c.Bytes, c.Files, c.Denied,
                 c.DeniedCount, c.LinkCount)).ToList(),
         };
     }
@@ -339,6 +340,15 @@ public static class StorageClassifier
             StorageCategory.userFiles => names.Length > 0 ? names + " · 그 밖의 폴더" : "문서 · 다운로드 · 사진 · 동영상",
             _ => names.Length > 0 ? names : "없음",
         };
+    }
+
+    /// <summary>폴더 하나가 어느 분류 · 묶음에 드는가(드릴 화면의 색 · 설명)</summary>
+    public static (StorageCategory Category, string Group, string? Note) Locate(StorageContext ctx, string path)
+    {
+        if (string.Equals(path.TrimEnd('\\'), ctx.Root.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+            return (StorageCategory.userFiles, ctx.Root, null);
+        var a = new Resolver(ctx).Resolve(path, Path.GetFileName(path));
+        return (a.Category, a.Label, a.Note);
     }
 
     /// <summary>"여유가 왜 적을까요?" — 큰 원인 3개. 앱 · 게임 설치 폴더가 둘 이상 들면 한 줄로 묶는다.</summary>

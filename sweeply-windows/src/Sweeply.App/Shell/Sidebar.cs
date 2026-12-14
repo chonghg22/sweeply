@@ -63,9 +63,12 @@ internal sealed class Sidebar
         dock.Children.Add(brand);
 
         _disk = new DiskCard(_services.Disk);
+        // 디스크 카드를 누르면 저장 공간 분석으로
+        var diskButton = new Button { Style = S("PlainButton"), Content = _disk, ToolTip = "무엇이 공간을 차지하는지 보기" }.Named("디스크 카드 · 저장 공간 분석");
+        diskButton.Click += (_, _) => _navigate("storage");
         var settings = WideItem(Pages.Get("settings"), chipColors: true);
         settings.Margin = new Thickness(0, 8, 0, 0);
-        var bottom = V(_disk, settings);
+        var bottom = V(diskButton, settings);
         bottom.Margin = new Thickness(0, 8, 0, 0);
         DockPanel.SetDock(bottom, Dock.Bottom);
         dock.Children.Add(bottom);
@@ -82,7 +85,7 @@ internal sealed class Sidebar
             Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         });
         // 창이 낮으면 디스크 카드를 접어 탐색 항목이 먼저 보이게 한다
-        dock.SizeChanged += (_, e) => _disk.Visibility = e.NewSize.Height < 700 ? Visibility.Collapsed : Visibility.Visible;
+        dock.SizeChanged += (_, e) => diskButton.Visibility = e.NewSize.Height < 700 ? Visibility.Collapsed : Visibility.Visible;
 
         return new Border { BorderThickness = new Thickness(0, 0, 1, 0), Child = dock }
             .Bg("Sw.SideBg").Also(b => b.SetResourceReference(Border.BorderBrushProperty, "Sw.SideBorder"));

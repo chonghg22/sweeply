@@ -30,10 +30,11 @@ public static class Program
           sweeply-scan apps  [--json] [--no-msix]
           sweeply-scan leftovers --app <앱 이름 또는 ID> [--json]
               앱의 남은 흔적을 찾기만 한다. 설치된 앱이면 "아직 설치됨"과 함께 지금 그 앱이 쓰는 곳을 보여 준다.
-          sweeply-scan storage [--json] [--drive C] [--no-junk] [--time-limit 초] [--save-cache]
+          sweeply-scan storage [--json] [--drive C] [--no-junk] [--time-limit 초] [--save-cache] [--normal-priority]
               저장 공간 분석: 드라이브 사용량을 분류(앱 · 개발 도구 · 시스템 · 앱 데이터 · 내 파일 · 정리 가능 · 알 수 없음).
               정션 · 링크 · 다른 볼륨은 따라가지 않고, 읽지 못한 폴더는 '알 수 없음'에 들어간다.
               --no-junk: 스마트 스캔(정리 가능)을 같이 돌리지 않음 · --time-limit: 그 시간이 지나면 부분 결과
+              --normal-priority: 백그라운드 I/O 우선순위를 쓰지 않음(더 빠르지만 다른 작업과 디스크를 다툼)
               --save-cache: 앱이 먼저 보여 줄 캐시(%LOCALAPPDATA%\Sweeply\storage)에 저장
 
         PC 관리(읽기만 — 켜기 · 끄기는 앱에서):
@@ -186,7 +187,7 @@ public static class Program
                 var walkOptions = new Sweeply.Core.Storage.StorageWalker.Options
                 {
                     TimeLimit = opts.TimeLimit > 0 ? TimeSpan.FromSeconds(opts.TimeLimit) : null,
-                    LowPriority = true,
+                    LowPriority = !opts.NormalPriority,
                     RescuePaths = Sweeply.Core.Storage.StorageAnalyzer.PackageFolders(),
                 };
                 var scan = Sweeply.Core.Storage.StorageAnalyzer.Walk(root, walkOptions);
@@ -206,11 +207,11 @@ public static class Program
     }
 
     internal sealed record Options(bool Json, long MinMb, string? Root, int Limit, bool NoMsix, string? Error, string? App = null,
-        bool Video = false, bool All = false, int Days = 30, string? Drive = null, bool NoJunk = false, int TimeLimit = 0, bool SaveCache = false)
+        bool Video = false, bool All = false, int Days = 30, string? Drive = null, bool NoJunk = false, int TimeLimit = 0, bool SaveCache = false, bool NormalPriority = false)
     {
         public static Options Parse(IEnumerable<string> args)
         {
-            bool json = false, noMsix = false, video = false, all = false, noJunk = false, saveCache = false;
+            bool json = false, noMsix = false, video = false, all = false, noJunk = false, saveCache = false, normalPriority = false;
             int days = 30, timeLimit = 0;
             string? drive = null;
             long minMb = 100;
@@ -227,6 +228,7 @@ public static class Program
                     case "--all": all = true; break;
                     case "--no-junk": noJunk = true; break;
                     case "--save-cache": saveCache = true; break;
+                    case "--normal-priority": normalPriority = true; break;
                     case "--drive" when i + 1 < list.Count: drive = list[++i]; break;
                     case "--time-limit" when i + 1 < list.Count && int.TryParse(list[i + 1], out var tl) && tl is > 0 and <= 86400: timeLimit = tl; i++; break;
                     case "--days" when i + 1 < list.Count && int.TryParse(list[i + 1], out var d) && d is > 0 and <= 365: days = d; i++; break;
@@ -237,7 +239,7 @@ public static class Program
                     default: return new(json, minMb, root, limit, noMsix, $"모르는 옵션 또는 값이 없음: {list[i]}");
                 }
             }
-            return new(json, minMb, root, limit, noMsix, null, app, video, all, days, drive, noJunk, timeLimit, saveCache);
+            return new(json, minMb, root, limit, noMsix, null, app, video, all, days, drive, noJunk, timeLimit, saveCache, normalPriority);
         }
     }
 

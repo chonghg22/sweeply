@@ -46,6 +46,11 @@ public static class HomeView
                 var apps = s.AppRemoval;
                 int n = apps.CountOf(AppFilter.All);
                 return apps.Loading || n == 0 ? ("설치된 앱 보기", "muted") : ($"설치된 앱 {n}개", "muted");
+            case "storage":
+                var space = s.Storage;
+                return space.Report is { } rep
+                    ? (rep.Causes.FirstOrDefault() is { } top ? $"가장 큰 것: {top.Title}" : $"{Sizes.Format(rep.FreeBytes)} 남았어요", "muted")
+                    : space.State == PageState.Scanning ? ("분석하고 있어요", "muted") : ("눌러서 분석해요", "muted");
             case "ai":
                 try
                 {
@@ -235,7 +240,8 @@ public sealed class HomeLight(AppServices services) : HomeBase(services)
 
         var top = new Grid { Margin = new Thickness(0, 20, 0, 0) };
         var hero = Hero();
-        var disk = DiskCard();
+        // 디스크 카드를 누르면 저장 공간 분석(무엇이 차지하는지)으로
+        var disk = HomeView.Clickable(DiskCard(), "저장 공간 분석", () => S.Navigate("storage")).Tip("무엇이 공간을 차지하는지 보기");
         if (narrow)
         {
             top.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -510,7 +516,8 @@ public sealed class HomeDark(AppServices services) : HomeBase(services)
                 .Also(r => r.SetResourceReference(TextElement.ForegroundProperty, "Sw.Ink")));
             right.Children.Add(line);
         }
-        var body = Row(gauge, right, null, compact ? 20 : 32);
+        var gaugeButton = HomeView.Clickable(gauge, "저장 공간 분석", () => S.Navigate("storage")).Tip("무엇이 공간을 차지하는지 보기");
+        var body = Row(gaugeButton, right, null, compact ? 20 : 32);
         var card = new Border { Style = S("Card"), Margin = new Thickness(0), Padding = new Thickness(28, 24, 28, 24), MinHeight = 280, Child = body };
         return card;
     }

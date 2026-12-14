@@ -188,14 +188,16 @@ public sealed record StorageReport
     public IReadOnlyList<string> Notes { get; init; } = [];
     public int Threads { get; init; }
     public bool? Hdd { get; init; }
+    /// <summary>분류에 쓴 위치들(드릴 화면이 폴더의 분류를 다시 구한다)</summary>
+    [JsonIgnore] public StorageContext? Context { get; init; }
     /// <summary>드라이브 바로 아래 폴더를 빠짐없이(큰 순서)</summary>
-    public IReadOnlyList<StorageFolderSize> RootFolders { get; init; } = [];
+    public IReadOnlyList<StorageRootFolder> RootFolders { get; init; } = [];
 
     public StorageCategorySummary? Category(StorageCategory id) => Categories.FirstOrDefault(c => c.Id == id);
 }
 
 /// <summary>폴더 하나의 크기(루트 폴더 목록)</summary>
-public sealed record StorageFolderSize(string Name, string Path, long Bytes, long Files, bool Denied, int DeniedInside, int Links);
+public sealed record StorageRootFolder(string Name, string Path, long Bytes, long Files, bool Denied, int DeniedInside, int Links);
 
 /// <summary>걷는 중 진행 상황</summary>
 public sealed record StorageProgress(string CurrentPath, long Files, long Directories, long Bytes, TimeSpan Elapsed);
