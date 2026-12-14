@@ -111,7 +111,17 @@ public sealed class AppServices
         if (SmartScan.State == PageState.Idle) _ = SmartScan.ScanAsync();
     }
 
-    public UninstallViewModel AppRemoval => _appRemoval ??= new UninstallViewModel(Uninstall);
+    public UninstallViewModel AppRemoval => _appRemoval ??= CreateAppRemoval();
+
+    /// <summary>앱 제거 화면: 마지막 정렬을 settings.json에서 되살리고, 바꾸면 저장한다(다른 설정은 그대로).</summary>
+    private UninstallViewModel CreateAppRemoval()
+    {
+        var vm = new UninstallViewModel(Uninstall);
+        var saved = SettingsStore.Load();
+        vm.RestoreSort(saved.AppSort, saved.AppSortDescending);
+        vm.SortChanged += (key, descending) => SettingsStore.Save(SettingsStore.Load() with { AppSort = key, AppSortDescending = descending });
+        return vm;
+    }
     public void LoadAppsOnce() => _ = _loadApps ??= AppRemoval.RefreshAsync();
 
     public SmartScanViewModel SmartScan => _scan ??= new SmartScanViewModel(Engine, Confirm);

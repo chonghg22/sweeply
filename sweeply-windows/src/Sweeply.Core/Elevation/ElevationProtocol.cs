@@ -7,16 +7,35 @@ namespace Sweeply.Core.Elevation;
 /// <summary>도우미가 연결하자마자 보내는 인사: 도우미 PID와 이번 세션 값(요청이 그대로 돌려줘야 한다).</summary>
 public sealed record ElevationHello(int Version, int HelperPid, string Session);
 
+/// <summary>도우미가 할 일 종류. 요청마다 하나만 처리하고 끝난다.</summary>
+public static class ElevationOps
+{
+    /// <summary>관리자 영역 남은 흔적 정리(항목 ID만)</summary>
+    public const string Clean = "clean";
+    /// <summary>모든 사용자 설치 앱의 공식 제거 프로그램 실행(앱 정보만 — 명령은 도우미가 레지스트리에서 다시 읽어 만든다)</summary>
+    public const string Uninstall = "uninstall";
+}
+
 /// <summary>
-/// 앱 → 도우미 요청. 경로는 없다: 앱 정보(다시 찾기 질의)와 고른 항목 ID만. 도우미는 이 질의로 관리자 영역을 <b>다시 찾고</b>,
-/// 다시 찾은 결과에 같은 ID로 있는 항목만 정리한다.
+/// 앱 → 도우미 요청. 경로 · 명령은 없다: 할 일(<see cref="Op"/>), 앱 정보(다시 찾기 질의), 고른 항목 ID만.
+/// <list type="bullet">
+/// <item><c>clean</c>: 도우미가 이 질의로 관리자 영역을 <b>다시 찾고</b>, 다시 찾은 결과에 같은 ID로 있는 항목만 정리한다.</item>
+/// <item><c>uninstall</c>: 도우미가 <c>HKLM\…\Uninstall\&lt;KeyName&gt;</c>을 그 자리에서 다시 읽고, 이름 · 게시자가 같을 때만
+///   제거 명령을 직접 만들어(MSI는 <c>msiexec /x {GUID}</c>) 셸 없이 실행한다. 항목 ID는 받지 않는다.</item>
+/// </list>
 /// </summary>
 public sealed record ElevationRequest
 {
     public int Version { get; init; } = ElevationWire.Version;
     public required string Session { get; init; }
+    public string Op { get; init; } = ElevationOps.Clean;
     public required AppIdentity App { get; init; }
-    public required List<string> ItemIds { get; init; }
+    public List<string>? ItemIds { get; init; }
+    /// <summary>
+    /// clean 전용: 제거 프로그램이 없거나 고장 난 앱(아직 목록에 있음)의 흔적 정리. 도우미가 그 앱 키의 제거 프로그램이
+    /// 정말 없는지 다시 확인한 경우에만 "아직 설치됨" 거부의 예외로 받아 준다.
+    /// </summary>
+    public bool BrokenApp { get; init; }
 }
 
 public sealed record ElevationReply
@@ -28,6 +47,16 @@ public sealed record ElevationReply
     public List<LeftoverOutcome> Outcomes { get; init; } = [];
     public string? BackupPath { get; init; }
     public List<string> PermanentlyDeleted { get; init; } = [];
+    /// <summary>uninstall: <c>started</c>(실행 직후 — 답이 하나 더 온다) · <c>finished</c>(제거 프로그램이 자식까지 끝남)</summary>
+    public string? Stage { get; init; }
+    /// <summary>uninstall: 띄운 제거 프로그램 PID(창 앞으로)</summary>
+    public int? Pid { get; init; }
+    /// <summary>uninstall: 실제로 실행한 명령(표시용)</summary>
+    public string? Display { get; init; }
+    /// <summary>uninstall: QuietUninstallString만 있어 창 없이 진행되는 제거</summary>
+    public bool Quiet { get; init; }
+    /// <summary>uninstall: 제거 프로그램의 종료 코드</summary>
+    public int? ExitCode { get; init; }
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
@@ -39,7 +68,7 @@ internal sealed partial class ElevationJson : JsonSerializerContext;
 /// <summary>파이프 위 메시지: 4바이트 길이(리틀 엔디언) + UTF-8 JSON. 1MB를 넘으면 거부.</summary>
 public static class ElevationWire
 {
-    public const int Version = 1;
+    public const int Version = 2;
     public const int MaxMessage = 1 << 20;
     public const string PipePrefix = "sweeply-elevate-";
 

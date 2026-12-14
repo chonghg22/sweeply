@@ -1,6 +1,6 @@
 # sweeply-windows
 
-Sweeply의 Windows 1차 미리보기. 스마트 스캔, 큰 파일 찾기, 사용자 범위 앱 제거 및 남은 흔적 정리, AI 연결을 제공한다.
+Sweeply의 Windows 1차 미리보기. 스마트 스캔, 큰 파일 찾기, 앱 제거(모든 사용자 설치 앱은 관리자 도우미로, UAC 1번) 및 남은 흔적 정리(관리자 영역 포함), 정렬(이름 · 크기 · 설치 날짜 · 게시자), AI 연결을 제공한다.
 
 - 스택: C# / .NET 10(LTS). 앱은 WPF, MCP 서버는 NativeAOT를 사용한다.
 - 설계 근거: 계획 보고서 "Sweeply Windows 버전 — 현황 진단과 계획"(2.2 정리 대상, 2.4 앱 목록, 3장 안전 규칙, 3.5 시험 계획).
@@ -22,7 +22,7 @@ sweeply-windows/
     Storage/                저장 공간 분석(읽기 전용): StorageWalker(NtQueryDirectoryFile, 링크 · 다른 볼륨 안 따라감, 하드 링크 한 번만) · StorageClassifier(위치 기준 분류) · SystemFiles(페이지 · 최대 절전 파일 크기) · StorageCache
     Uninstalling/           앱 제거: Uninstaller(공식 제거 실행) · ProcessLauncher(프로세스 실행은 여기만) · LeftoverScanner · RegistryRules(허용 목록)
     PcCare/                 PC 관리: 시작 프로그램 · 예약 작업 켬/끔(StartupSwitch · put_Enabled만) · 디스크 건강 · 시스템 정보 · 블루스크린 · 사용 시간 · DNS 점검(읽기 전용)
-    Elevation/              UAC 도우미와의 약속: 파이프(관리자 · SYSTEM만) · 요청(항목 ID만) · 도우미 쪽 검증(ElevatedService)
+    Elevation/              UAC 도우미와의 약속: 파이프(관리자 · SYSTEM만) · 요청(할 일 + 앱 정보 + 항목 ID만) · 도우미 쪽 검증(ElevatedService) · 명령 재구성(MachineUninstallCommand: MSI는 msiexec /x {GUID}, exe는 셸 없이 · 허용 위치 · 관리자만 쓸 수 있는 exe) · HelperLauncher(고정 경로 runas, 유일)
   src/Sweeply.Scan/         sweeply-scan.exe (읽기 전용 CLI)
   src/Sweeply.App/          Sweeply.exe (WPF, .NET 10 Fluent 테마, 자체 포함 단일 exe)
     Shell/Pages.cs          왼쪽 탐색 페이지 등록부(한 줄 = 한 페이지, 묶음 · 레일 이름 · 홈 타일 색)
@@ -32,7 +32,7 @@ sweeply-windows/
     Services/PcCare.cs      PC 관리 화면 → Sweeply.Core.PcCare 입구(CorePcCare). StartupManager · ScheduledTaskManager를 아는 유일한 앱 파일
     ViewModels/             WPF 없이 시험하는 뷰모델(스마트 스캔 · 저장 공간 분석 · 큰 파일 · 설정 · PC 관리 6화면)
     Views/                  코드로 짠 화면(홈 A · B, 스마트 스캔 A · B, 저장 공간 분석(개요 · 폴더로 들어가기), 큰 파일 · 설정 · 확인 창, PC 관리: 시작 프로그램 · 예약 작업 · PC 상태 · 블루스크린 · DNS · 시스템 정보)
-  src/Sweeply.Elevate/      다음 버전 관리자 도우미 소스(기본 솔루션과 패키지 대상에서 제외)
+  src/Sweeply.Elevate/      sweeply-elevate.exe 관리자 도우미(NativeAOT, Sweeply.exe 옆에 설치). UAC 1번에 요청 하나: 모든 사용자 앱 제거(앱 정보만 → HKLM 다시 읽어 명령 재구성) · 관리자 흔적 정리(항목 ID만)
   src/Sweeply.Ui.Uninstall/ 앱 제거 화면(WPF UserControl + 뷰모델). 앱 본체가 참조해 탐색 항목에 넣는다
   tests/Sweeply.FakeUninstaller/ 가짜 제거 프로그램(시험 키 · 임시 폴더만 다룸)
   tests/Sweeply.Ui.Preview/ 앱 제거 화면 미리보기 · PrintWindow 캡처(가짜 앱으로 실제 엔진을 돌림)

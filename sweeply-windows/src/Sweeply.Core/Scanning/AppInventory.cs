@@ -19,6 +19,8 @@ public sealed record UninstallRecord
     public string? ReleaseType { get; init; }
     public int? EstimatedSizeKb { get; init; }
     public int WindowsInstaller { get; init; }
+    /// <summary>InstallDate(yyyyMMdd 문자열)</summary>
+    public string? InstallDate { get; init; }
 }
 
 public sealed record PackageRecord
@@ -130,6 +132,8 @@ public static partial class AppInventory
                 KeyName = r.KeyName,
                 ProductCode = productCode,
                 UninstallCommand = r.UninstallString!.Trim(),
+                InstallDate = ParseInstallDate(r.InstallDate?.Trim()),
+                BrokenUninstaller = kind == UninstallKind.manual && MissingUninstaller(r),
             });
         }
         foreach (var p in packages)
@@ -228,7 +232,26 @@ public static partial class AppInventory
         ReleaseType = k.GetValue("ReleaseType") as string,
         EstimatedSizeKb = k.GetValue("EstimatedSize") is int es ? es : null,
         WindowsInstaller = k.GetValue("WindowsInstaller") is int wi ? wi : 0,
+        InstallDate = k.GetValue("InstallDate") as string,
     };
+
+    /// <summary>InstallDate 값(<c>yyyyMMdd</c>)을 날짜로. 없거나 꼴이 다르면 null.</summary>
+    public static DateOnly? ParseInstallDate(string? s) =>
+        s is { Length: 8 } && DateOnly.TryParseExact(s, "yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out var d) && d.Year >= 1990 ? d : null;
+
+    /// <summary>제거 명령의 실행 파일(.exe 절대 경로)이 없는지(고장 난 설치). MSI · 해석기 명령은 false.</summary>
+    public static bool MissingUninstaller(UninstallRecord r)
+    {
+        if (r.WindowsInstaller == 1 || string.IsNullOrWhiteSpace(r.UninstallString)) return false;
+        var args = Win32.SplitCommandLine(Environment.ExpandEnvironmentVariables(r.UninstallString.Trim()));
+        if (args.Length == 0) return false;
+        string exe = args[0];
+        if (!exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || !Path.IsPathFullyQualified(exe)) return false;
+        string file = Path.GetFileName(exe);
+        if (file.Equals("msiexec.exe", StringComparison.OrdinalIgnoreCase)) return false;
+        return !File.Exists(exe);
+    }
 
     /// <summary>제품 코드: 키 이름이 <c>{GUID}</c>이면 그것, 아니면 msiexec 명령의 <c>/X{GUID}</c> · <c>/I{GUID}</c>. 없으면 null.</summary>
     public static string? ProductCodeOf(string? keyName, string? uninstallString)

@@ -13,7 +13,8 @@ namespace Sweeply.Ui.Preview;
 
 /// <summary>
 /// 앱 제거 화면 미리보기 · 캡처.
-/// <code>Sweeply.Ui.Preview.exe --screen list|store|progress|leftovers|confirm|done|declined --theme light|dark [--out x.png] [--height 1000]</code>
+/// <code>Sweeply.Ui.Preview.exe --screen list|store|progress|leftovers|confirm|done|declined|sort|admin|admin-running|admin-leftovers|broken --theme light|dark [--out x.png] [--height 1000] [--width 1180]</code>
+/// admin*: 가짜 "모든 사용자 설치" 앱 Lumen Studio(가짜 Program Files · HKCU 아래 가짜 HKLM 뿌리)를 관리자 도우미와 같은 서비스(이 프로세스, UAC 없음)로 제거한다.
 /// 가짜 앱 Lumen Notes를 임시 폴더 · HKCU 시험 키에 "설치"하고 실제 엔진으로 흐름을 돌린다. 이 PC의 실제 앱은 목록 · 상세에만 보이고 제거하지 않는다.
 /// 정리(done): 임시 폴더 안 가짜 앱 파일만 실제 휴지통으로 옮기고, 시험 키만 .reg 백업 뒤 지운다.
 /// </summary>
@@ -26,6 +27,7 @@ public static class Program
         string theme = Arg(args, "--theme") ?? "light";
         string? output = Arg(args, "--out");
         double height = Arg(args, "--height") is { } h ? double.Parse(h) : 1000;
+        double width = Arg(args, "--width") is { } wd ? double.Parse(wd) : 1180;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         if (output is not null) RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
         Sweeply.App.App.Configure(app, theme == "dark" ? "dark" : "light");
@@ -37,10 +39,14 @@ public static class Program
             {
                 string uninstaller = FakeApp.BuiltExe(@"tests\Sweeply.FakeUninstaller", "Sweeply.FakeUninstaller.exe");
                 fake = new FakeApp(uninstaller, screen == "progress" ? "--wait 30" : "--wait 1");
-                var engine = new PreviewEngine(fake);
+                fake.AddMachineApp(uninstaller, screen == "admin-running" ? "--wait 30" : "--wait 1");
+                if (screen == "broken")
+                    using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(fake.UninstallKey, writable: true)!)
+                        k.SetValue("UninstallString", $"\"{Path.Combine(fake.Base, "gone", "unins000.exe")}\" /S");
+                var engine = new PreviewEngine(fake, uninstaller);
                 var vm = new UninstallViewModel(engine);
                 var page = new AppsUninstallPage(vm);
-                var window = Shell.Create(page, height);
+                var window = Shell.Create(page, height, width);
                 window.Show();
                 await Drive(vm, screen);
                 if (output is not null)
@@ -48,6 +54,7 @@ public static class Program
                     await Task.Delay(1500);
                     Shot.Capture(window, output);
                     vm.StopWaiting();
+                    StopRunning();
                     app.Shutdown(0);
                 }
                 else window.Closed += (_, _) => { vm.StopWaiting(); app.Shutdown(0); };
@@ -69,6 +76,38 @@ public static class Program
     {
         await vm.RefreshAsync();
         var lumen = vm.Apps.First(a => a.ProductCode == FakeApp.ProductCode);
+        var studio = vm.Apps.First(a => a.Name == FakeApp.StudioName);
+        if (screen == "sort")
+        {
+            vm.SetSort(AppSortKey.Size, true);
+            for (int i = 0; i < 200 && vm.Measuring; i++) await Task.Delay(100);
+            vm.Select(vm.VisibleApps.First(a => vm.SizeOf(a) is not null && a.Source != AppSource.msix));
+            await Task.Delay(300);
+            AppsUninstallPage.OpenSortMenuForPreview?.Invoke();
+            return;
+        }
+        if (screen.StartsWith("admin", StringComparison.Ordinal))
+        {
+            vm.SetSort(AppSortKey.Size, true);
+            if (screen == "admin") StartRunning(Path.GetDirectoryName(studio.InstallLocation + "\\x")!);
+            vm.Select(studio);
+            vm.Recheck();
+            if (screen == "admin") return;
+            vm.AskUninstall();
+            var adminRun = vm.StartUninstallAsync();
+            if (screen == "admin-running") { await Task.Delay(3000); return; }
+            await adminRun;
+            if (vm.Stage != UninstallStage.Leftovers) throw new InvalidOperationException($"남은 흔적 단계로 가지 못함: {vm.Stage} {vm.RunResult}");
+            foreach (var i in vm.Scan!.Items.Where(i => i.RequiresAdmin && !i.IsRegistry && i.Confidence == LeftoverConfidence.exact)) vm.Toggle(i.Id, true);
+            return;
+        }
+        if (screen == "broken")
+        {
+            vm.Select(lumen);
+            vm.AskCleanBroken();
+            await vm.StartBrokenCleanupAsync();
+            return;
+        }
         if (screen == "store")
         {
             vm.SetFilter(AppFilter.Store);
@@ -90,6 +129,25 @@ public static class Program
         await vm.ConfirmCleanAsync();
     }
 
+    private static System.Diagnostics.Process? _running;
+
+    /// <summary>"실행 중" 경고를 보여 주려고 가짜 설치 폴더에서 아무것도 지우지 않는 프로세스를 잠깐 띄운다(끝날 때 닫는다).</summary>
+    private static void StartRunning(string installDir)
+    {
+        string src = Path.GetDirectoryName(FakeApp.BuiltExe(@"tests\Sweeply.FakeUninstaller", "Sweeply.FakeUninstaller.exe"))!;
+        string bin = Path.Combine(installDir, "bin");
+        Directory.CreateDirectory(bin);
+        foreach (var f in Directory.EnumerateFiles(src, "Sweeply.FakeUninstaller.*")) File.Copy(f, Path.Combine(bin, Path.GetFileName(f)), true);
+        _running = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(bin, "Sweeply.FakeUninstaller.exe"),
+            [@"--key", @"Software\SweeplyTests\none", "--main", Path.Combine(installDir, "sweeply-none"), "--wait", "60"]) { UseShellExecute = false, CreateNoWindow = true });
+        Thread.Sleep(500);
+    }
+
+    private static void StopRunning()
+    {
+        try { _running?.Kill(); _running?.WaitForExit(5000); } catch (Exception) { }
+    }
+
     private static string? Arg(string[] args, string name)
     {
         int i = Array.IndexOf(args, name);
@@ -97,19 +155,25 @@ public static class Program
     }
 }
 
-/// <summary>가짜 앱 환경의 실제 엔진 + 이 PC의 실제 앱 목록(보기만).</summary>
+/// <summary>가짜 앱 환경의 실제 엔진(관리자 도우미 = 같은 서비스를 이 프로세스에서) + 이 PC의 실제 앱 목록(보기만).</summary>
 internal sealed class PreviewEngine : IUninstallEngine
 {
     private readonly FakeApp _fake;
     private readonly UninstallEngine _inner;
 
-    public PreviewEngine(FakeApp fake)
+    public PreviewEngine(FakeApp fake, string uninstaller)
     {
         _fake = fake;
-        _inner = UninstallEngine.CreateForUser(fake.Env);
+        var policy = FakeApp.TestPolicy(uninstaller);
+        _inner = UninstallEngine.CreateWithHelper(fake.Env, new Sweeply.Core.Elevation.InProcessAdminHelper(
+            new Sweeply.Core.Elevation.ElevatedService(fake.Env, null, null, policy)), policy);
     }
 
-    private bool IsFake(AppEntry a) => a.ProductCode is FakeApp.ProductCode or FakeApp.SyncProductCode && a.Source == AppSource.win32User;
+    private static bool IsFake(AppEntry a) =>
+        (a.ProductCode == FakeApp.ProductCode || a.ProductCode == FakeApp.SyncProductCode || a.KeyName == FakeApp.StudioCode)
+        && (a.InstallLocation?.Contains("sweeply-tests-", StringComparison.OrdinalIgnoreCase) ?? false);
+
+    public bool AdminAvailable => true;
 
     public async Task<AppInventoryResult> ListAppsAsync()
     {
@@ -125,9 +189,16 @@ internal sealed class PreviewEngine : IUninstallEngine
         IsFake(plan.App) ? _inner.RunAsync(plan, started, stopWaiting)
             : Task.FromResult(new UninstallResult(UninstallStatus.Failed, "미리보기에서는 실제 앱을 제거하지 않아요"));
 
+    public Task<UninstallResult> RunAdminAsync(UninstallPlan plan, Action<Sweeply.Core.Elevation.AdminUninstallStarted>? started, CancellationToken stopWaiting) =>
+        IsFake(plan.App) ? _inner.RunAdminAsync(plan, started, stopWaiting)
+            : Task.FromResult(new UninstallResult(UninstallStatus.Failed, "미리보기에서는 실제 앱을 제거하지 않아요"));
+
     public RemovalVerdict Check(AppEntry app) => IsFake(app) ? _inner.Check(app) : RemovalVerdict.stillInstalled;
     public Task<LeftoverScanResult> ScanAsync(AppEntry app) => _inner.ScanAsync(app);
+    public Task<LeftoverScanResult> ScanAllAsync(AppEntry app, bool broken) => _inner.ScanAllAsync(app, broken);
     public Task<LeftoverCleanReport> CleanUserAsync(LeftoverScanResult scan, IReadOnlySet<string> ids) => _inner.CleanUserAsync(scan, ids);
+    public Task<Sweeply.Core.Elevation.AdminCleanResult> CleanAdminAsync(LeftoverScanResult scan, IReadOnlySet<string> ids) => _inner.CleanAdminAsync(scan, ids);
+    public long? MeasureInstallFolder(AppEntry app, Func<bool> isCancelled) => _inner.MeasureInstallFolder(app, isCancelled);
     public void OpenRecycleBin() { }
     public void OpenFolder(string path) { }
 }
@@ -135,11 +206,11 @@ internal sealed class PreviewEngine : IUninstallEngine
 /// <summary>앱 본체 대신 쓰는 껍데기(초안 v2의 왼쪽 탐색 · 디스크 카드). 탐색 항목은 모양만.</summary>
 internal static class Shell
 {
-    public static Window Create(UIElement page, double height)
+    public static Window Create(UIElement page, double height, double width = 1180)
     {
         var w = new Window
         {
-            Title = "Sweeply", Width = 1180, Height = height, Left = 60, Top = 0, WindowStartupLocation = WindowStartupLocation.Manual,
+            Title = "Sweeply", Width = width, Height = height, Left = 60, Top = 0, WindowStartupLocation = WindowStartupLocation.Manual,
             FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI, Malgun Gothic"),
         };
         var grid = new Grid();
@@ -233,6 +304,22 @@ internal static class Shot
         IntPtr bmp = CreateCompatibleBitmap(screen, w, h);
         IntPtr old = SelectObject(mem, bmp);
         PrintWindow(hwnd, mem, 2 /* PW_RENDERFULLCONTENT */);
+        // 열린 팝업(정렬 메뉴 등)은 따로 된 창이라 그 자리에 겹쳐 그린다
+        foreach (var src in PresentationSource.CurrentSources.OfType<HwndSource>())
+        {
+            if (src.Handle == hwnd || !IsWindowVisible(src.Handle)) continue;
+            GetWindowRect(src.Handle, out RECT pr);
+            int pw = pr.Right - pr.Left, ph = pr.Bottom - pr.Top;
+            if (pw <= 0 || ph <= 0) continue;
+            IntPtr pdc = CreateCompatibleDC(screen);
+            IntPtr pbmp = CreateCompatibleBitmap(screen, pw, ph);
+            IntPtr pold = SelectObject(pdc, pbmp);
+            PrintWindow(src.Handle, pdc, 2);
+            BitBlt(mem, pr.Left - r.Left, pr.Top - r.Top, pw, ph, pdc, 0, 0, 0x00CC0020 /* SRCCOPY */);
+            SelectObject(pdc, pold);
+            DeleteObject(pbmp);
+            DeleteDC(pdc);
+        }
         SelectObject(mem, old);
         var source = Imaging.CreateBitmapSourceFromHBitmap(bmp, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
         var crop = new Int32Rect(f.Left - r.Left, f.Top - r.Top, f.Right - f.Left, f.Bottom - f.Top);
@@ -260,5 +347,7 @@ internal static class Shot
     [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr dc, IntPtr o);
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr o);
     [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr dc);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("gdi32.dll")] private static extern bool BitBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, uint rop);
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
 }

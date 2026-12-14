@@ -38,6 +38,9 @@ jobs:
       SWEEPLY_REQUIRE_CLOUDFILES: "1"
       # 최고 권한 · 그룹 작업(관리자만 등록 가능)을 만들어 PC 관리가 켜고 끄지 않는지 보는 시험도 건너뛰지 않는다
       SWEEPLY_REQUIRE_ADMIN_TASKS: "1"
+      # 관리자 도우미(sweeply-elevate.exe) 실제 시험: 가짜 앱을 시험용으로 컴퓨터 전체 설치(Program Files · HKLM SweeplyTestFixture-…)한 뒤
+      # 도우미가 HKLM을 다시 읽어 제거하고 관리자 흔적을 ID로만 정리하는지 본다. 러너 밖의 실제 앱은 건드리지 않는다.
+      SWEEPLY_TEST_ELEVATED: "1"
     steps:
       - uses: actions/checkout@v4
 
@@ -138,7 +141,7 @@ jobs:
         run: |
           $p = "tests/Sweeply.Ui.Preview/bin/Release/net10.0-windows10.0.19041.0/Sweeply.Ui.Preview.exe"
           New-Item -ItemType Directory -Force screens | Out-Null
-          foreach ($s in 'list', 'leftovers', 'confirm', 'done') {
+          foreach ($s in 'list', 'leftovers', 'confirm', 'done', 'sort', 'admin', 'admin-leftovers', 'broken') {
             $proc = Start-Process -FilePath $p -ArgumentList '--screen', $s, '--theme', 'light', '--height', '1100', '--out', "screens/$s.png" -PassThru -Wait
             if ($proc.ExitCode -ne 0 -or -not (Test-Path "screens/$s.png")) { Write-Error "미리보기 $s 실패"; exit 1 }
           }
@@ -151,6 +154,17 @@ jobs:
           name: uninstall-screens
           path: sweeply-windows/screens/*.png
           if-no-files-found: ignore
+
+      - name: 관리자 도우미 NativeAOT 게시(인자 검사 연기 시험)
+        run: |
+          dotnet publish src/Sweeply.Elevate -c Release -r win-x64 -o out/elevate
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $files = Get-ChildItem out/elevate -File -Filter *.exe
+          if ($files.Count -ne 1 -or $files[0].Name -ne 'sweeply-elevate.exe') { $files | Format-Table Name; Write-Error "도우미 exe가 아님"; exit 1 }
+          Write-Host ("sweeply-elevate.exe {0:N1} MB" -f ($files[0].Length / 1MB))
+          # 인자가 꼴에 맞지 않으면 아무것도 하지 않고 2로 끝난다(경로를 인자로 받지 않음)
+          $p = Start-Process out/elevate/sweeply-elevate.exe -ArgumentList '--path', 'C:\Windows', '--parent', '100' -PassThru -Wait
+          if ($p.ExitCode -ne 2) { Write-Error "도우미가 잘못된 인자를 거부하지 않음($($p.ExitCode))"; exit 1 }
 
       - name: NativeAOT 게시 · 실행(엔진 연기 시험 + 읽기 전용 CLI)
         run: |

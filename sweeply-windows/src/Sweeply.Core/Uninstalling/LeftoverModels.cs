@@ -66,7 +66,13 @@ public sealed record LeftoverItem
 
     [JsonIgnore] public bool IsRegistry => Kind == LeftoverKind.registryKey;
     /// <summary>정확히 일치 · 경고 없음 · 관리자 불필요일 때만 기본 선택</summary>
-    [JsonIgnore] public bool SelectedByDefault => Confidence == LeftoverConfidence.exact && Warning is null && !RequiresAdmin;
+    /// <summary>
+    /// 고를 수 없는 이유(있으면 정리하지 않는다). 예: 이 앱의 서비스 · 드라이버가 아직 등록돼 있어 폴더를 지우면 부팅 · 실행 오류가 날 수 있다.
+    /// </summary>
+    public string? Blocked { get; init; }
+
+    /// <summary>정확히 일치 · 경고 없음 · 관리자 불필요 · 막히지 않음일 때만 기본 선택</summary>
+    [JsonIgnore] public bool SelectedByDefault => Confidence == LeftoverConfidence.exact && Warning is null && !RequiresAdmin && Blocked is null;
 }
 
 public sealed record LeftoverSkip(string Display, string Reason);
@@ -88,6 +94,16 @@ public sealed record LeftoverScanResult
     public required IReadOnlyList<LeftoverItem> Items { get; init; }
     public IReadOnlyList<LeftoverSkip> Skipped { get; init; } = [];
     public TimeSpan Elapsed { get; init; }
+    /// <summary>
+    /// 앱은 아직 목록에 있지만 제거 프로그램 파일이 없어(고장) 흔적 정리만 하는 경우 — 스캐너가 레지스트리를 다시 읽어 확인했을 때만 true.
+    /// 정리(<see cref="Cleaner.CleanLeftovers"/>)와 관리자 도우미는 이 값을 믿지 않고 다시 찾아 확인한다.
+    /// </summary>
+    [JsonIgnore] public bool CleanableAsBroken { get; init; }
+    /// <summary>앱의 서비스 · 드라이버가 아직 등록돼 있음(폴더 항목은 막힘). 화면 안내용 서비스 이름.</summary>
+    public IReadOnlyList<string> RegisteredServices { get; init; } = [];
+
+    /// <summary>정리해도 되는 상태인지(제거됨, 또는 고장 난 앱의 흔적 정리)</summary>
+    [JsonIgnore] public bool CanClean => Verdict == RemovalVerdict.removed || CleanableAsBroken;
 
     public LeftoverItem? Item(string id) => Items.FirstOrDefault(i => i.Id == id);
     public IReadOnlySet<string> DefaultSelection => Items.Where(i => i.SelectedByDefault).Select(i => i.Id).ToHashSet();

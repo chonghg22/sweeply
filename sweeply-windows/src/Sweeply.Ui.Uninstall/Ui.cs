@@ -75,6 +75,11 @@ internal static class Ui
     /// <summary>꼬리표. kind: caution · neutral · critical · success</summary>
     public static Border Tag(string text, string kind = "caution") => Wrap(new TextBlock { Text = text, Style = S("TagText") }, kind);
 
+    /// <summary>방패 아이콘이 붙은 꼬리표(관리자 필요)</summary>
+    public static Border ShieldTag(string text, string kind = "caution") =>
+        Wrap(H(Glyph("", 10).Also(g => g.SetResourceReference(TextBlock.ForegroundProperty, kind == "neutral" ? "Sw.NeutralText" : "Sw.CautionText")).M(0, 0, 4, 0),
+            new TextBlock { Text = text, Style = S("TagText") }), kind);
+
     public static Border Wrap(UIElement child, string kind) => new()
     {
         Style = S(kind switch { "neutral" => "TagNeutral", "critical" => "TagCritical", "success" => "TagSuccess", _ => "TagCaution" }),

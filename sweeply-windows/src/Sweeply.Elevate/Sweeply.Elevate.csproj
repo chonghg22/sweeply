@@ -1,14 +1,18 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <!-- 창 없는 UAC 도우미: 관리자 영역 남은 흔적만 정리하고 끝난다 -->
+    <!-- 창 없는 UAC 도우미: 요청 하나(관리자 영역 남은 흔적 정리 · 모든 사용자 앱 제거)를 처리하고 끝난다 -->
     <OutputType>WinExe</OutputType>
     <RootNamespace>Sweeply.Elevate</RootNamespace>
     <AssemblyName>sweeply-elevate</AssemblyName>
     <Description>Sweeply UAC 도우미: 고른 관리자 항목 ID만 받아 다시 찾고 검증한 뒤 휴지통 · .reg 백업 규칙으로 정리한다.</Description>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- 게시: dotnet publish src/Sweeply.Elevate -c Release -r win-x64 (NativeAOT, Sweeply.exe 옆에 설치) -->
+    <PublishAot>true</PublishAot>
+    <IsAotCompatible>true</IsAotCompatible>
+    <ApplicationIcon>..\..\assets\icon\Sweeply.ico</ApplicationIcon>
+    <Product>Sweeply 관리자 도우미</Product>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\Sweeply.Core\Elevation\*.cs" Link="Deferred\%(Filename)%(Extension)" />
     <ProjectReference Include="..\Sweeply.Core\Sweeply.Core.csproj" />
   </ItemGroup>
 </Project>

@@ -106,6 +106,7 @@ public sealed class FakeApp : IDisposable
             k.SetValue("Publisher", Publisher);
             k.SetValue("InstallLocation", InstallDir);
             k.SetValue("EstimatedSize", 574 * 1024, RegistryValueKind.DWord);
+            k.SetValue("InstallDate", "20250302");
             k.SetValue("UninstallString", $"\"{uninstaller}\" --key \"{UninstallKey}\" --main \"{MainExe}\" {uninstallArgs}".Trim());
         }
         using (var k = Registry.CurrentUser.CreateSubKey(Roots.UserSoftware + @"\Microsoft\Windows\CurrentVersion\Uninstall\" + SyncProductCode))
@@ -138,6 +139,52 @@ public sealed class FakeApp : IDisposable
     }
 
     public AppEntry Entry() => AppInventory.Scan(Roots, includeMsix: false).Apps.Single(a => a.ProductCode == ProductCode);
+
+    // ---- 모든 사용자 설치 가짜 앱(가짜 HKLM 뿌리 = HKCU\Software\SweeplyTests\<id>\MachineSOFTWARE) ----
+
+    public const string StudioName = "Lumen Studio 2.0";
+    public const string StudioCode = "{5C2B7E40-3D1A-4E8B-9F21-7A6C5D4E3B2A}";
+    public string? StudioInstallDir { get; private set; }
+    public string? StudioExe { get; private set; }
+    /// <summary>가짜 HKLM의 Uninstall 키(HKCU 아래 시험 키 경로)</summary>
+    public string? StudioUninstallKey { get; private set; }
+
+    /// <summary>
+    /// "Lumen Studio"를 가짜 Program Files · 가짜 HKLM 뿌리에 "모든 사용자 설치"한다(실제 HKLM · Program Files는 건드리지 않는다).
+    /// 남는 흔적: Program Files\Lumen Studio\plugins, ProgramData\Lumen Labs\Lumen Studio, 모든 사용자 시작 메뉴 바로가기,
+    /// 모든 사용자 Software\Lumen Labs\Lumen Studio, 사용자 %APPDATA%\Lumen Labs\Lumen Studio.
+    /// </summary>
+    public AppEntry AddMachineApp(string uninstaller, string extraArgs = "", string? uninstallString = null)
+    {
+        StudioInstallDir = Path.Combine(ProgramFiles, "Lumen Studio");
+        StudioExe = Write(Path.Combine(StudioInstallDir, "Lumen Studio.exe"), new string('x', 8192));
+        Write(Path.Combine(StudioInstallDir, @"plugins\render.dll"), new string('r', 50000));
+        Write(Path.Combine(ProgramData, @"Lumen Labs\Lumen Studio\cache.bin"), new string('c', 30000));
+        Write(Roaming(@"Lumen Labs\Lumen Studio\prefs.json"), "{}");
+        MakeShortcut(Path.Combine(Env.Roots.First(r => r.Kind == LeftoverRootKind.Shortcuts && r.RequiresAdmin).Path, "Lumen Studio.lnk"), StudioExe);
+        StudioUninstallKey = Roots.MachineSoftware + @"\Microsoft\Windows\CurrentVersion\Uninstall\" + StudioCode;
+        var machineHive = MachineRegRoot is null ? Registry.CurrentUser : Registry.LocalMachine;
+        using (var k = machineHive.CreateSubKey(StudioUninstallKey))
+        {
+            k.SetValue("DisplayName", StudioName);
+            k.SetValue("DisplayVersion", "2.0.3");
+            k.SetValue("Publisher", Publisher);
+            k.SetValue("InstallLocation", StudioInstallDir);
+            k.SetValue("InstallDate", "20240611");
+            k.SetValue("EstimatedSize", 2048 * 1024, RegistryValueKind.DWord);
+            k.SetValue("UninstallString", uninstallString ?? $"\"{uninstaller}\" --key \"{StudioUninstallKey}\" --main \"{StudioExe}\" {extraArgs}".Trim());
+        }
+        using (var k = machineHive.CreateSubKey(Roots.MachineSoftware + @"\Lumen Labs\Lumen Studio")) k.SetValue("Edition", "pro");
+        return AppInventory.Scan(Roots, includeMsix: false).Apps.Single(a => a.Name == StudioName);
+    }
+
+    /// <summary>가짜 앱용 관리자 명령 규칙: 가짜 제거 프로그램 폴더를 허용 위치로, 권한 검사는 통과(임시 폴더는 사용자 소유라서)</summary>
+    public static Sweeply.Core.Elevation.MachineUninstallPolicy TestPolicy(string uninstaller) => Sweeply.Core.Elevation.MachineUninstallPolicy.Machine with
+    {
+        TrustedRoots = [Path.GetDirectoryName(uninstaller)!],
+        WritableByNonAdmin = _ => null,
+        NeverInstallRoots = [],
+    };
 
     /// <summary>가짜 제거 프로그램 대신 직접 "제거"(본체 파일 + Uninstall 키)</summary>
     public void SimulateUninstall()

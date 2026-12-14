@@ -60,7 +60,7 @@ public class SafetyRulesTests
     [Fact]
     public void ProcessLaunchingAppearsOnlyInTheLauncher()
     {
-        var offenders = Offenders(ProcessApis, @"^src/Sweeply\.Core/Uninstalling/ProcessLauncher\.cs$");
+        var offenders = Offenders(ProcessApis, @"^src/Sweeply\.Core/Uninstalling/ProcessLauncher\.cs$|^src/Sweeply\.Core/Elevation/HelperLauncher\.cs$");
         Assert.True(offenders.Count == 0, "ProcessLauncher 밖에서 프로세스 실행:\n" + string.Join('\n', offenders));
         var removal = Offenders(PackageRemovalApis, @"^src/Sweeply\.Core/Uninstalling/AppRemover\.Msix\.cs$");
         Assert.True(removal.Count == 0, "AppRemover.Msix 밖에서 스토어 앱 제거:\n" + string.Join('\n', removal));
@@ -69,9 +69,21 @@ public class SafetyRulesTests
         Assert.DoesNotContain("\"open\"", launcher);
         Assert.DoesNotContain("runas", launcher, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("ShellExecuteExW", launcher);
-        Assert.Null(typeof(PathGuard).Assembly.GetType("Sweeply.Core.Elevation.ElevationClient"));
         Assert.Contains("CheckExecutable(exe);", launcher);
         Assert.DoesNotContain("cmd.exe", launcher);
+        // UAC 런처는 고정 경로의 도우미 하나만 runas로 띄운다(경로 · 인자를 바깥에서 받지 않는다)
+        var helper = Sources("src").Single(s => s.Rel.Replace('\\', '/').EndsWith("Elevation/HelperLauncher.cs")).Text;
+        Assert.Contains("public const string HelperFileName = \"sweeply-elevate.exe\";", helper);
+        Assert.Contains("Path.Combine(AppContext.BaseDirectory, HelperFileName)", helper);
+        Assert.Contains("lpFile = exe,", helper);
+        Assert.Contains("string exe = HelperPath;", helper);
+        Assert.Contains("if (!ArgsPattern().IsMatch(args))", helper);
+        Assert.Contains("--pipe sweeply-elevate-[0-9a-f]{32} --parent [1-9][0-9]{0,9}$", helper);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(helper, @"ShellExecuteExW\(ref info\)").Cast<Match>());
+        // MCP(AI 도구)는 관리자 도우미를 부르지 않는다
+        var mcp = Sources("src").Where(s => s.Rel.Replace('\\', '/').StartsWith("src/Sweeply.Mcp/")).ToList();
+        Assert.NotEmpty(mcp);
+        Assert.DoesNotContain(mcp, m => m.Text.Contains("Elevation", StringComparison.Ordinal) || m.Text.Contains("HelperLauncher", StringComparison.Ordinal));
     }
 
     [Fact]
