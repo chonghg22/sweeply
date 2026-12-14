@@ -151,6 +151,8 @@ try {
     $shortcut.TargetPath = $app
     if ($fixture) { $shortcut.Arguments = "--page apps --fixture-id $id" }
     $shortcut.WorkingDirectory = $program
+    # The shortcut and the installed-apps entry both show the icon embedded in Sweeply.exe.
+    $shortcut.IconLocation = "$app,0"
     $shortcut.Save()
     [IO.File]::Move($stagedLink, $link)
     $linked = $true
@@ -168,6 +170,7 @@ try {
     $registered = $true
     New-ItemProperty -LiteralPath $key -Name 'DisplayName' -Value $label | Out-Null
     New-ItemProperty -LiteralPath $key -Name 'InstallLocation' -Value $program | Out-Null
+    New-ItemProperty -LiteralPath $key -Name 'DisplayIcon' -Value "$app,0" | Out-Null
     New-ItemProperty -LiteralPath $key -Name 'UninstallString' -Value $uninstallCommand | Out-Null
     $owner = [IO.File]::Open($marker, [IO.FileMode]::CreateNew)
     $marked = $true

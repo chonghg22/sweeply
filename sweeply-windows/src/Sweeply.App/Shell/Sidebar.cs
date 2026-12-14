@@ -50,7 +50,7 @@ internal sealed class Sidebar
         var logo = new Border
         {
             Width = 36, Height = 36, CornerRadius = new CornerRadius(11),
-            Child = Glyph("", 18, "Sw.OnAccent"),
+            Child = Brand.Mark(26, "Sw.OnAccent"),
         }.Bg("Sw.Accent");
         var chip = new Border
         {
@@ -140,7 +140,7 @@ internal sealed class Sidebar
         var logo = new Border
         {
             Width = 40, Height = 40, CornerRadius = new CornerRadius(12), Margin = new Thickness(0, 0, 0, 12),
-            Child = Glyph("", 19, "Sw.OnAccent"),
+            Child = Brand.Mark(28, "Sw.OnAccent"),
         }.Bg("Sw.Accent");
         DockPanel.SetDock(logo, Dock.Top);
         dock.Children.Add(logo);

@@ -196,6 +196,12 @@ jobs:
           if (-not $r[3].result.structuredContent.scan_id) { Write-Host $out; Write-Error "scan_junk 실패"; exit 1 }
           if (-not $r[4].result.isError) { Write-Host $out; Write-Error "uninstall_app이 거부되지 않음"; exit 1 }
           Write-Host "sweeply-mcp NativeAOT 통과: $((Get-Item $exe).Length / 1MB) MB"
+          # 앱 아이콘(assets/icon/Sweeply.ico)이 두 exe에 들어갔는지(NativeAOT도 Win32 리소스를 옮기는지)
+          Add-Type -Namespace SweeplyCi -Name Shell -MemberDefinition '[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern uint ExtractIconExW(string file, int index, IntPtr[] large, IntPtr[] small, uint count);'
+          foreach ($f in $exe, 'out/app/Sweeply.exe') {
+            $n = [SweeplyCi.Shell]::ExtractIconExW((Resolve-Path $f).Path, -1, $null, $null, 0)
+            if ($n -lt 1) { Write-Error "$f 에 아이콘 리소스가 없음"; exit 1 }
+          }
 
       - name: sweeply-mcp 올리기(NativeAOT)
         uses: actions/upload-artifact@v4

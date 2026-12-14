@@ -184,6 +184,7 @@ public sealed partial class TaskDialogConfirmer : IConfirmer
                 case TDN_CREATED:
                     state.Hwnd = hwnd;
                     state.CreatedTicks = Environment.TickCount64;
+                    SetAppIcon(hwnd);
                     WatchInput(state, hwnd);
                     // 맨 위에, 그리고 처음 1초는 실행 단추를 막는다
                     SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
@@ -356,6 +357,35 @@ public sealed partial class TaskDialogConfirmer : IConfirmer
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static unsafe partial bool EnumChildWindows(nint parent, delegate* unmanaged[Stdcall]<nint, nint, int> proc, nint lParam);
+
+    /// <summary>작업 표시줄 · Alt+Tab에 Sweeply 아이콘(exe에 넣은 ApplicationIcon, 리소스 ID 32512)을 보인다. 못 읽으면 그대로 둔다.</summary>
+    private static void SetAppIcon(nint hwnd)
+    {
+        nint module = GetModuleHandleW(0);
+        if (module == 0) return;
+        foreach (var (which, metric) in new[] { (ICON_BIG, SM_CXICON), (ICON_SMALL, SM_CXSMICON) })
+        {
+            int size = GetSystemMetrics(metric);
+            nint icon = LoadImageW(module, AppIconResource, IMAGE_ICON, size, size, LR_SHARED);
+            if (icon != 0) SendMessage(hwnd, WM_SETICON, which, icon);
+        }
+    }
+
+    private const uint WM_SETICON = 0x0080;
+    private const nint ICON_SMALL = 0, ICON_BIG = 1;
+    private const int SM_CXICON = 11, SM_CXSMICON = 49;
+    private const uint IMAGE_ICON = 1, LR_SHARED = 0x8000;
+    /// <summary>.NET SDK가 ApplicationIcon을 넣는 아이콘 그룹 ID(MAKEINTRESOURCE(32512))</summary>
+    private const nint AppIconResource = 32512;
+
+    [LibraryImport("kernel32.dll")]
+    private static partial nint GetModuleHandleW(nint moduleName);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint LoadImageW(nint hInst, nint name, uint type, int cx, int cy, uint load);
+
+    [LibraryImport("user32.dll")]
+    private static partial int GetSystemMetrics(int index);
 
     // ---- Win32 ----
 

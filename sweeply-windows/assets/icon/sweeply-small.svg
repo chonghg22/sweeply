@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- 방향 1 작은 크기(16·24px)용: 곡선을 굵게, 작은 반짝임은 뺀다 -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2BE4C3"/><stop offset=".4" stop-color="#2FB5E6"/>
+      <stop offset=".78" stop-color="#3D86FF"/><stop offset="1" stop-color="#3466F0"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="248" height="248" rx="56" fill="url(#bg)"/>
+  <g transform="translate(26 36) scale(8)">
+    <path d="M4 16C8 15 12 11 14 5M5 20C11 19.5 17 15 19 8" fill="none" stroke="#061226" stroke-width="2.7" stroke-linecap="round"/>
+    <path d="M18.8 1.7Q19.47 4.73 22.5 5.4Q19.47 6.07 18.8 9.1Q18.13 6.07 15.1 5.4Q18.13 4.73 18.8 1.7Z" fill="#fff"/>
+  </g>
+</svg>

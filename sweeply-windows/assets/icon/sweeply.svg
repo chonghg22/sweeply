@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- 방향 1: 맥 아이콘(make-icon.swift)과 같은 그림. 청록→파랑 둥근 사각형 + 쓸어 낸 곡선 두 줄 + 반짝임 -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2BE4C3"/><stop offset=".4" stop-color="#2FB5E6"/>
+      <stop offset=".78" stop-color="#3D86FF"/><stop offset="1" stop-color="#3466F0"/>
+    </linearGradient>
+    <radialGradient id="gloss" cx="70" cy="56" r="175" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="depth" cx="240" cy="242" r="186" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#10225A" stop-opacity=".3"/><stop offset="1" stop-color="#10225A" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.1"/></filter>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#bg)"/>
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#gloss)"/>
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#depth)"/>
+  <rect x="9" y="9" width="238" height="238" rx="53" fill="none" stroke="#fff" stroke-opacity=".22" stroke-width="2"/>
+  <g transform="translate(33.3 47.9) scale(7.28)">
+    <path d="M4 16C8 15 12 11 14 5M5 20C11 19.5 17 15 19 8" fill="none" stroke="#061226" stroke-width="2.05" stroke-linecap="round"/>
+    <path d="M19 2.1Q19.56 4.64 22.1 5.2Q19.56 5.76 19 8.3Q18.44 5.76 15.9 5.2Q18.44 4.64 19 2.1Z" fill="#fff" opacity=".6" filter="url(#glow)"/>
+    <path d="M19 2.1Q19.56 4.64 22.1 5.2Q19.56 5.76 19 8.3Q18.44 5.76 15.9 5.2Q18.44 4.64 19 2.1Z" fill="#fff"/>
+    <path d="M15.6 1.05Q15.81 1.99 16.75 2.2Q15.81 2.41 15.6 3.35Q15.39 2.41 14.45 2.2Q15.39 1.99 15.6 1.05Z" fill="#fff" fill-opacity=".85"/>
+  </g>
+</svg>
