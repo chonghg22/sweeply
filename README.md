@@ -28,16 +28,16 @@ curl -fsSL https://raw.githubusercontent.com/chonghg22/sweeply/main/install.sh |
 
 ### Windows (미리보기)
 
-[v0.4.0-windows-preview.1](https://github.com/chonghg22/sweeply/releases/tag/v0.4.0-windows-preview.1) 릴리스(prerelease)에서 아래 세 파일을 같은 폴더에 받는다.
+[v0.4.0-windows-preview.2](https://github.com/chonghg22/sweeply/releases/tag/v0.4.0-windows-preview.2) 릴리스(prerelease)에서 아래 세 파일을 같은 폴더에 받는다.
 
-- [Sweeply-windows-x64-preview.zip](https://github.com/chonghg22/sweeply/releases/download/v0.4.0-windows-preview.1/Sweeply-windows-x64-preview.zip)
-- [Sweeply-windows-x64-preview.zip.sha256](https://github.com/chonghg22/sweeply/releases/download/v0.4.0-windows-preview.1/Sweeply-windows-x64-preview.zip.sha256)
-- [install.ps1](https://github.com/chonghg22/sweeply/releases/download/v0.4.0-windows-preview.1/install.ps1)
+- [Sweeply-windows-x64-preview.zip](https://github.com/chonghg22/sweeply/releases/download/v0.4.0-windows-preview.2/Sweeply-windows-x64-preview.zip)
+- [Sweeply-windows-x64-preview.zip.sha256](https://github.com/chonghg22/sweeply/releases/download/v0.4.0-windows-preview.2/Sweeply-windows-x64-preview.zip.sha256)
+- [install.ps1](https://github.com/chonghg22/sweeply/releases/download/v0.4.0-windows-preview.2/install.ps1)
 
 그 폴더에서 관리자가 아닌 일반 PowerShell을 열고 실행한다. `-Sha256` 값은 `.sha256` 파일의 값과 같다.
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Archive .\Sweeply-windows-x64-preview.zip -Sha256 C933669935B3300B304C38A685A2BCF62CB3036A7E9D5C649B119666D6983AF8
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Archive .\Sweeply-windows-x64-preview.zip -Sha256 6D47E04221ED7C9E3EA6B8E0CA9C5CD857E5A0237E0B3B9C3D478925AF4183B7
 ```
 
 - `%LOCALAPPDATA%\Programs\Sweeply`에 설치한다. 관리자 권한은 필요 없다(관리자 PowerShell에서는 거부한다).
@@ -50,7 +50,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Archive .\Swe
   ```
 
 - Windows 10 1809 이상 · Windows 11, x64.
-- 미리보기 범위: 사용자 영역만 찾고 정리한다. 관리자 영역의 흔적과 OneDrive · 클라우드 동기화 폴더는 정리하지 않는다. 자세한 내용은 [sweeply-windows/README.md](sweeply-windows/README.md).
+- 미리보기 범위: 정리와 함께 시작 프로그램·예약 작업 관리, PC 상태·블루스크린·DNS/hosts·시스템 정보 화면이 있고, 라이트/다크 디자인을 따른다. 정리는 사용자 영역만 찾고 정리한다. 관리자 영역의 흔적과 OneDrive · 클라우드 동기화 폴더는 정리하지 않는다. 자세한 내용은 [sweeply-windows/README.md](sweeply-windows/README.md).
 
 ### 쓱싹(0.1.x)에서 올라오기
 
