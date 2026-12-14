@@ -182,8 +182,8 @@ public class ElevationHardeningTests
     [Fact]
     public void ChildEnvironmentBlockIsSortedAndTerminated()
     {
-        var env = ChildEnvironment.Build(@"C:\Windows\Temp\Sweeply-Uninstall");
-        Assert.Equal(@"C:\Windows\Temp\Sweeply-Uninstall", env["TEMP"]);
+        var env = ChildEnvironment.Build(@"C:\ProgramData\Sweeply\제거 임시");
+        Assert.Equal(@"C:\ProgramData\Sweeply\제거 임시", env["TEMP"]);
         Assert.False(env.ContainsKey("USERPROFILE"));
         Assert.False(env.ContainsKey("LOCALAPPDATA"));
         Assert.Equal(Environment.GetFolderPath(Environment.SpecialFolder.Windows), env["SystemRoot"]);
@@ -236,12 +236,12 @@ public class ElevationHardeningTests
     {
         if (Environment.GetEnvironmentVariable("SWEEPLY_TEST_ELEVATED") != "1") Assert.Skip("관리자 시험은 명시적으로 켰을 때만 실행");
         Assert.True(ElevationTests.IsElevated());
-        string windowsTemp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp");
-        var (temp, why) = AdminFolders.EnsureWithReason(windowsTemp, "Sweeply-Uninstall");
-        Assert.True(temp is not null, why);
         string pd = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
         var (root, why2) = AdminFolders.EnsureWithReason(pd, "Sweeply");
         Assert.True(root is not null, why2);
+        var (temp, why) = AdminFolders.EnsureWithReason(root!, "제거 임시");
+        Assert.True(temp is not null, why);
+        Assert.Equal(temp, AdminFolders.UninstallTemp());
         Assert.NotNull(AdminFolders.RegistryBackup());
         var sd = new RawSecurityDescriptor(new DirectoryInfo(temp!).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Owner | AccessControlSections.Access));
         Assert.Equal("S-1-5-32-544", sd.Owner!.Value);

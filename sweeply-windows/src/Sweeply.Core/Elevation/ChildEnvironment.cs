@@ -71,15 +71,18 @@ public static class ChildEnvironment
 /// <summary>관리자 도우미가 쓰는 폴더: 관리자 · SYSTEM만 쓸 수 있게(상속 끊음) 만들고, 이미 있으면 핸들로 다시 확인한다.</summary>
 public static class AdminFolders
 {
-    /// <summary>제거 프로그램 TEMP: <c>%SystemRoot%\Temp\Sweeply-Uninstall</c>(확인 실패 시 새 난수 이름)</summary>
-    public static string? UninstallTemp() =>
-        Ensure(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp"), "Sweeply-Uninstall");
+    /// <summary>
+    /// 제거 프로그램 TEMP: <c>%ProgramData%\Sweeply\제거 임시</c>(확인 실패 시 새 난수 이름).
+    /// <c>%SystemRoot%\Temp</c>는 PC에 따라 Users가 자식을 지울 수 있어(우리 폴더를 치우고 바꿔 둘 수 있음) 쓰지 않는다.
+    /// </summary>
+    public static string? UninstallTemp() => Root() is { } root ? Ensure(root, "제거 임시") : null;
+
+    private static string? Root() => Ensure(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Sweeply");
 
     /// <summary>관리자 영역 레지스트리 .reg 백업: <c>%ProgramData%\Sweeply\레지스트리 백업</c>(사용자 쓰기 위치 · 정션을 쓰지 않음)</summary>
     public static string? RegistryBackup()
     {
-        string pd = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-        return Ensure(pd, "Sweeply") is { } root ? Ensure(root, "레지스트리 백업") : null;
+        return Root() is { } root ? Ensure(root, "레지스트리 백업") : null;
     }
 
     /// <summary><paramref name="parent"/> 아래 <paramref name="name"/> 폴더를 보호된 권한으로 준비한다. 쓸 수 없으면 null.</summary>
