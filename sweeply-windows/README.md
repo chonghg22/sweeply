@@ -20,6 +20,7 @@ sweeply-windows/
     Cleaning/Cleaner*.cs    지우기 · 휴지통 이동이 있는 유일한 곳
     Scanning/               JunkScanner · LargeFileScanner · AppInventory · FileWalker · UserLocations
     Uninstalling/           앱 제거: Uninstaller(공식 제거 실행) · ProcessLauncher(프로세스 실행은 여기만) · LeftoverScanner · RegistryRules(허용 목록)
+    PcCare/                 PC 관리(화면은 다음): 시작 프로그램 · 예약 작업 켬/끔(StartupSwitch · put_Enabled만) · 디스크 건강 · 시스템 정보 · 블루스크린 · 사용 시간 · DNS 점검(읽기 전용)
     Elevation/              UAC 도우미와의 약속: 파이프(관리자 · SYSTEM만) · 요청(항목 ID만) · 도우미 쪽 검증(ElevatedService)
   src/Sweeply.Scan/         sweeply-scan.exe (읽기 전용 CLI)
   src/Sweeply.App/          Sweeply.exe (WPF, .NET 10 Fluent 테마, 자체 포함 단일 exe)
@@ -74,6 +75,8 @@ sweeply-scan junk  [--json]
 sweeply-scan large [--json] [--min-mb 100] [--root <프로필 안 폴더>] [--limit 50]
 sweeply-scan apps  [--json] [--no-msix]
 sweeply-scan leftovers --app <앱 이름 또는 ID> [--json]   # 남은 흔적 찾기만(설치된 앱이면 "아직 설치됨" 미리보기)
+sweeply-scan large --video [--json]                    # 큰 파일 중 동영상 확장자만
+sweeply-scan startup|tasks|health|sysinfo|bsod|uptime|dns [--json]   # PC 관리(읽기만). tasks --all, uptime --days 30
 ```
 
 무엇도 지우거나 옮기지 않는다. CLI 소스 · 어셈블리가 `Cleaner`를 참조하지 않는지 시험이 확인한다. 파일 내용을 읽는 것은 브라우저 `Local State`(프로필 목록) 하나뿐이고, 나머지는 디렉터리 열거 정보(크기 · 속성 · 시각)만 쓴다.
@@ -93,7 +96,34 @@ sweeply-scan leftovers --app <앱 이름 또는 ID> [--json]   # 남은 흔적 �
 | 긴 경로 | 정리 대상(맨 위 항목)이 259자를 넘으면 "경로가 너무 김"으로 건너뜀. 지우는 폴더 안의 깊은 경로는 `\\?\`로 처리 |
 | 보호 · 시스템 | 드라이브 루트, 프로필, AppData 셋, 알려진 폴더, Temp 자체, 허용 루트 자체는 거부. Windows 폴더 · `$Recycle.Bin` · `System Volume Information` 아래는 무조건 거부 |
 | 휴지통(사용자 파일) | `IFileOperation`(STA, `[GeneratedComInterface]` 소스 생성 COM — NativeAOT 호환). **검사한 그 객체를 옮긴다**: 부모 폴더를 공유 삭제 없이 열어 고정(부모 · 조상 이름 바꾸기 · 정션 바꿔치기 불가) → 이동 직전 경로를 새로 열어 (볼륨 일련번호, 파일 ID)가 검사 때와 같은지, 검사한 핸들의 최종 경로가 그대로인지 확인(셸 항목을 만든 뒤 한 번 더) → 옮긴 뒤 검사한 핸들이 `$Recycle.Bin` 안을 가리키는지로 판정. 조용한 영구 삭제 3중 대응: ① 고정 드라이브 + `SHQueryRecycleBin` 성공 + 그룹 정책(`Policies\Explorer\NoRecycleFiles` · `RecycleBinSize`, HKCU · HKLM) · 예전 전역 설정 · 볼륨 설정(NukeOnDelete · MaxCapacity)상 휴지통이 받아 줄 때만(설정이 없으면 드라이브의 5%로 낮게 추정, 볼륨을 모르면 옮기지 않음) — 아니면 건너뛰고 이유를 보고 ② `FOFX_RECYCLEONDELETE` + `FOF_WANTNUKEWARNING` ③ 휴지통에 안 갔으면 결과에 "영구 삭제됨"으로 적음 |
+| 켬/끔 쓰기(PC 관리) | 지우기가 아니라 값 바꾸기. 레지스트리 쓰기는 `PcCare/StartupSwitch.cs`(HKCU StartupApproved 값만)와 Cleaner에만, 예약 작업은 `PutEnabled`만. 바꾸기 전 원래 값을 되돌리기 기록에 먼저 적는다(아래 [PC 관리](#pc-관리엔진--cli--화면은-디자인-개편-뒤)) |
 | 실패는 건너뜀 | 공유 위반 → "사용 중", 접근 거부 → "권한 없음", 못 읽는 폴더 → 스캔 결과 `unreadable` |
+
+## PC 관리(엔진 · CLI — 화면은 디자인 개편 뒤)
+
+`Sweeply.Core/PcCare/`. 바꾸는 기능은 시작 프로그램 켬/끔과 사용자 예약 작업 사용/사용 안 함 두 가지뿐이고, 둘 다 **지우지 않고 켬/끔 값만 바꾼다**. 나머지는 모두 읽기 전용이다.
+
+| 기능 | 읽는 것 | 바꾸는 것 |
+| --- | --- | --- |
+| 시작 프로그램 | HKCU · HKLM(64 · `WOW6432Node`) `Run` · `RunOnce`, 사용자 · 공용 시작 폴더, `Explorer\StartupApproved\{Run, Run32, StartupFolder}`(작업 관리자와 같은 켬/끔 값). 실행 파일 · 바로 가기 대상의 회사 이름 | **HKCU `StartupApproved\Run` · `StartupApproved\StartupFolder`의 REG_BINARY 12바이트 하나**(끔 `03 00 00 00` + 끈 시각 FILETIME, 켬 `02 00…`). Run 값 · 시작 폴더 파일은 건드리지 않음. HKLM · 공용 시작 폴더는 "관리자 필요" 표시만, RunOnce는 켬/끔 없음 |
+| 예약 작업 | 작업 스케줄러 2.0 COM(숨은 작업 포함): 이름 · 경로 · 트리거 · 동작(실행 파일) · 작성자 · 실행 파일 회사 이름 · 마지막/다음 실행 · 실행 계정(Principal: UserId · GroupId · RunLevel · LogonType) | 현재 사용자 소유 작업의 `IRegisteredTask.Enabled`만. `\Microsoft\` 아래는 시스템 작업으로 구분하고 끄지 않음. 실행 계정이 현재 사용자 SID가 아니거나, 그룹 · 최고 권한(HighestAvailable) · 서비스 계정 작업은 '관리자 필요' · '다른 사용자'로 표시만(ACL에만 기대지 않음). 만들기 · 지우기 · 실행 · 멈추기 COM 메서드는 선언하지 않음(자리 표시) |
+| 디스크 건강 | WMI `MSFT_PhysicalDisk`(건강 · 종류 · 버스), `MSFT_StorageReliabilityCounter`(전원 켜진 시간 · 마모 · 오류 — 보통 관리자 필요, 못 읽으면 "알 수 없음") | 없음 |
+| 시스템 정보 | 레지스트리(`CurrentVersion`, `HARDWARE\DESCRIPTION\System\{CentralProcessor, BIOS}`, 디스플레이 장치 클래스 키), `GlobalMemoryStatusEx` — OS · CPU · RAM · GPU · 메인보드 · BIOS | 없음 |
+| 블루스크린 | System 로그 WER-SystemErrorReporting 1001(원인 코드 · 인자 · 덤프 경로), Kernel-Power 41(원인 코드가 있으면 블루스크린, 없으면 "갑자기 꺼짐"), `%SystemRoot%\Minidump` 목록(관리자 전용이면 안내) | 없음 |
+| 사용 시간 | System 로그 Kernel-General 12/13, EventLog 6008, Kernel-Power 41 · 42 · 506 · 507, Power-Troubleshooter 1 → 켜져 있던 구간 · 날짜별 합계(어림값) | 없음 |
+| DNS · hosts | 켜진 어댑터의 DNS 서버(알려진 공용 DNS · 공유기 · 내부 · 통신사 추정), hosts 파일의 Windows 기본 외 항목 | 없음(고치지 않음) |
+| 큰 파일 | 동영상 필터(`MediaTypes.VideoExtensions`, 확장자만) | — |
+
+시작 영향(높음 · 중간 · 낮음)은 넣지 않았다. 작업 관리자는 부팅 성능 진단 기록(`System32\wdi\LogFiles\StartupInfo`)으로 재는데 그 폴더는 관리자 전용이라 일반 사용자 권한으로는 같은 근거를 읽을 수 없다(`StartupItem.Impact`는 항상 null).
+
+안전 장치:
+
+- **쓰는 곳은 두 곳뿐**: `PcCare/StartupSwitch.cs`(`RegCreateKeyEx` · `RegSetValueEx`, HKCU의 `…\Explorer\StartupApproved\(Run|StartupFolder)`만, REG_BINARY 12바이트, 첫 바이트 02/03만, internal)와 `ScheduledTasks.cs`의 `PutEnabled`. 저장소 시험(`SafetyRulesTests`)이 레지스트리 쓰기 API가 Cleaner와 `StartupSwitch.cs` 밖에 없는지, 그 파일에 지우기 API가 없는지, COM 선언에 만들기 · 지우기 · 실행 · 쓰기 메서드 이름이 없는지, `PutEnabled`가 `ScheduledTasks.cs`에만 있는지, CLI가 바꾸는 입구를 부르지 않는지 확인한다.
+- **입구는 "스캔 결과 + 항목 ID"**: `StartupManager.SetEnabled(scan, id, on)` · `ScheduledTaskManager.SetEnabled(scan, taskPath, on)`. 바꾸기 직전에 같은 뿌리를 다시 읽어 명령 · 동작 · 켬/끔 값이 스캔 때와 같을 때만 바꾸고, 쓰기 직전에 지금 값이 기대한 값인지 한 번 더 본다.
+- **기록 · 결과 객체를 믿지 않는다**: 예약 작업은 `\`로 시작하는 절대 경로만 받고(빈 성분 · `.` · `..` · `/` 거부), 바꾸기 직전에 연 작업의 **실제 경로**(대소문자 무시)와 실행 계정으로 시스템 작업 · 소유자를 다시 검사한다. 시작 프로그램 되돌리기는 기록의 값 이름이 아니라 방금 스캔한 항목 이름에 쓰고(기록은 대조용), 손상된 기록(16진이 아닌 값 등)은 예외 없이 거부한다. 결과 줄을 못 쓴 pending 기록은 `Reconcile`(되돌리기 때 자동)이 지금 값과 비교해 done · failed로 정리한다.
+- **되돌리기 기록**: 바꾸기 전에 원래 값을 `%LOCALAPPDATA%\Sweeply\되돌리기\pc-care.jsonl`에 먼저 적고(못 적으면 바꾸지 않음), 끝나면 결과 줄을 덧붙인다. `Undo(changeId)`는 지금 값이 그 기록이 쓴 값과 같을 때만 원래 값으로 돌린다(원래 값이 "없음"이었으면 같은 뜻인 켜짐 값 `02…`를 쓴다 — 값을 지우지 않는다).
+- 레지스트리는 링크(`REG_LINK`)를 따라가지 않고 읽고, 쓸 키 경로에 링크가 있으면 쓰지 않는다.
+- 시험: `HKCU\Software\SweeplyTests\<id>` 아래 가짜 `User · Machine · Machine32\CurrentVersion` 뿌리와 임시 시작 폴더(`StartupRoots`를 주입), 작업 스케줄러 `\SweeplyTests\<id>` 폴더에 만든 작업으로만(시스템 구분은 `systemPrefix` 주입). 끝나면 키 · 작업 · 폴더를 지우고 CI가 남은 것이 없는지 확인한다. 실제 Run 키 · 실제 작업은 바꾸지 않는다.
 
 ## 1차 미리보기 설치
 

@@ -53,7 +53,7 @@ public class SafetyRulesTests
     [Fact]
     public void DeletingApisAppearOnlyInCleanerFiles()
     {
-        var offenders = Offenders(DeletingApis, @"^src/Sweeply\.Core/Cleaning/Cleaner[^/]*\.cs$|^src/Sweeply\.Connect/AtomicConfigWrite\.cs$");
+        var offenders = Offenders(DeletingApis, @"^src/Sweeply\.Core/Cleaning/Cleaner[^/]*\.cs$|^src/Sweeply\.Connect/AtomicConfigWrite\.cs$|^src/Sweeply\.Core/PcCare/StartupSwitch\.cs$");
         Assert.True(offenders.Count == 0, "Cleaner 밖에서 지우기 · 옮기기 · 레지스트리 쓰기 API:\n" + string.Join('\n', offenders));
     }
 
@@ -111,6 +111,46 @@ public class SafetyRulesTests
         var only = Assert.Single(deletes);
         Assert.Contains("temp.Contains(TempMarker", only);
         Assert.Contains("DeleteFile(temp)", only);
+    }
+
+    [Fact]
+    public void StartupSwitchOnlySetsStartupApprovedBinaryValues()
+    {
+        // 시작 프로그램 켬/끔: 레지스트리 쓰기는 RegCreateKeyEx(StartupApproved 키 열기) · RegSetValueEx(REG_BINARY)뿐, 지우기 없음
+        var (_, text) = Sources("src").Single(s => s.Rel.Replace('\\', '/') == "src/Sweeply.Core/PcCare/StartupSwitch.cs");
+        var code = string.Join('\n', text.Split('\n').Where(l => !l.TrimStart().StartsWith("//")));
+        Assert.Equal(["RegCreateKey", "RegSetValue"], DeletingApis.Matches(code).Select(m => m.Value).Distinct().Order().ToList());
+        Assert.Contains("RegSetValueEx(h, valueName, 0, REG_BINARY, p, value.Length)", code);
+        Assert.Single(code.Split('\n'), l => l.Contains("RegSetValueEx(h,"));
+        Assert.Contains(@"StartupApproved\\(Run|StartupFolder)$", code);
+        Assert.Contains("if (hive != RegistryHive.CurrentUser)", code);
+        Assert.DoesNotContain("Cleaner", code);
+        // Sweeply.Core 밖(앱 · CLI · MCP)에서는 부를 수 없다
+        Assert.False(typeof(PathGuard).Assembly.GetType("Sweeply.Core.PcCare.StartupSwitch")!.IsPublic);
+        // CLI는 켜고 끄지 않는다
+        foreach (var (rel, all) in Sources(Path.Combine("src", "Sweeply.Scan")))
+            foreach (var api in new[] { "StartupManager", "ScheduledTaskManager", "SetEnabled", "StartupSwitch", "PutEnabled", ".Undo(" })
+                Assert.False(all.Contains(api, StringComparison.Ordinal), $"{rel}: {api}");
+    }
+
+    [Fact]
+    public void PcCareComInteropExposesOnlyReadsAndTaskEnabled()
+    {
+        // 작업 스케줄러 · WMI COM 선언: 쓸 수 있는 메서드 이름에 만들기 · 지우기 · 실행 · 멈추기 · 쓰기가 없다(자리 표시 _slotNN만)
+        var asm = typeof(PathGuard).Assembly;
+        var banned = new Regex(@"Delete|Register|Create|Run$|RunEx|Stop|Put(?!Enabled)|Exec(?!Query)|Method|Set", RegexOptions.IgnoreCase);
+        foreach (var name in new[] { "ITaskService", "ITaskFolder", "ITaskFolderCollection", "IRegisteredTaskCollection", "IRegisteredTask",
+                     "IWbemLocator", "IWbemServices", "IEnumWbemClassObject", "IWbemClassObject" })
+        {
+            var t = asm.GetType("Sweeply.Core.PcCare." + name) ?? throw new InvalidOperationException(name);
+            foreach (var m in t.GetMethods().Where(m => !m.Name.StartsWith("_slot", StringComparison.Ordinal)))
+                Assert.False(banned.IsMatch(m.Name), $"{name}.{m.Name}");
+        }
+        // 바꾸는 호출은 PutEnabled 하나, ScheduledTasks.cs 안에서만
+        var put = Sources("src").Where(s => s.Text.Contains(".PutEnabled(")).Select(s => s.Rel.Replace('\\', '/')).ToList();
+        Assert.Equal(["src/Sweeply.Core/PcCare/ScheduledTasks.cs"], put);
+        // 이벤트 로그는 읽기만
+        Assert.DoesNotContain(Sources("src"), s => Regex.IsMatch(s.Text, @"EvtClearLog|ClearEventLog|EvtExportLog|BackupEventLog|ReportEvent"));
     }
 
     [Fact]
