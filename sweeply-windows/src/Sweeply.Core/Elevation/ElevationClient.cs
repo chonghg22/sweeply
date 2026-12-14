@@ -105,7 +105,7 @@ public sealed partial class ElevationClient
                 var wait = server.WaitForConnectionAsync(connectCts.Token);
                 while (!wait.IsCompleted)
                 {
-                    if (helper.HasExited) throw new Refused("관리자 도우미가 연결하기 전에 끝났어요");
+                    if (helper.HasExited) throw new Refused($"관리자 도우미가 연결하기 전에 끝났어요(종료 코드 {helper.ExitCode?.ToString() ?? "?"})");
                     await Task.WhenAny(wait, Task.Delay(200, connectCts.Token)).ConfigureAwait(false);
                 }
                 await wait.ConfigureAwait(false);

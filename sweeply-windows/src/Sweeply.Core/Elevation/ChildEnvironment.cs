@@ -83,11 +83,15 @@ public static class AdminFolders
     }
 
     /// <summary><paramref name="parent"/> 아래 <paramref name="name"/> 폴더를 보호된 권한으로 준비한다. 쓸 수 없으면 null.</summary>
-    public static string? Ensure(string parent, string name)
+    public static string? Ensure(string parent, string name) => EnsureWithReason(parent, name).Path;
+
+    /// <summary><see cref="Ensure"/>와 같고, 실패하면 마지막 이유를 함께 돌려준다(진단용).</summary>
+    public static (string? Path, string? Error) EnsureWithReason(string parent, string name)
     {
+        string? last = null;
         foreach (var candidate in new[] { name, name + "-" + Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(6)) })
         {
-            string path = Path.Combine(parent, candidate);
+            string path = System.IO.Path.Combine(parent, candidate);
             try
             {
                 if (!System.IO.Directory.Exists(path) && !File.Exists(path))
@@ -98,10 +102,14 @@ public static class AdminFolders
                 }
                 var (pin, error) = PinnedExecutable.Open(path, checkAcl: true, folder: true);
                 pin?.Dispose();
-                if (error is null) return path;
+                if (error is null) return (path, null);
+                last = $"{path}: {error}";
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or PrivilegeNotHeldException or InvalidOperationException) { }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or PrivilegeNotHeldException or InvalidOperationException)
+            {
+                last = $"{path}: {e.GetType().Name} {e.Message}";
+            }
         }
-        return null;
+        return (null, last);
     }
 }

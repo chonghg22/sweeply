@@ -217,23 +217,35 @@ public class ElevationHardeningTests
     }
 
     [Fact]
-    public void AdminFoldersAreProtectedOrNotCreated()
+    public void AdminFoldersAreNotCreatedUnderUserOwnedParents()
     {
+        // 사용자 소유 폴더(임시 폴더) 아래에는 관리자 폴더를 두지 않는다(상위 폴더를 사용자가 바꿀 수 있음)
         string parent = TempDir("adminfolder");
         try
         {
-            var path = AdminFolders.Ensure(parent, "Sweeply-Uninstall");
-            if (!ElevationTests.IsElevated())
-            {
-                Assert.Null(path); // 관리자가 아니면 관리자 소유 폴더를 만들 수 없다 → 쓰지 않는다
-                return;
-            }
-            Assert.NotNull(path);
-            var sd = new RawSecurityDescriptor(new DirectoryInfo(path!).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Owner | AccessControlSections.Access));
-            Assert.Equal("S-1-5-32-544", sd.Owner!.Value);
-            Assert.Null(PinnedExecutable.CheckDescriptor(sd, PinnedExecutable.AclRole.ParentFolder, "x"));
+            var (path, why) = AdminFolders.EnsureWithReason(parent, "Sweeply-Uninstall");
+            Assert.Null(path);
+            Assert.NotNull(why);
         }
         finally { FakeApp.SafeDeleteTree(parent); }
+    }
+
+    /// <summary>CI(관리자 러너): 도우미가 쓰는 TEMP · 백업 폴더를 실제로 만들고 보호된 권한인지 본다.</summary>
+    [Fact]
+    public void AdminFoldersAreProtected_CIOnly()
+    {
+        if (Environment.GetEnvironmentVariable("SWEEPLY_TEST_ELEVATED") != "1") Assert.Skip("관리자 시험은 명시적으로 켰을 때만 실행");
+        Assert.True(ElevationTests.IsElevated());
+        string windowsTemp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp");
+        var (temp, why) = AdminFolders.EnsureWithReason(windowsTemp, "Sweeply-Uninstall");
+        Assert.True(temp is not null, why);
+        string pd = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        var (root, why2) = AdminFolders.EnsureWithReason(pd, "Sweeply");
+        Assert.True(root is not null, why2);
+        Assert.NotNull(AdminFolders.RegistryBackup());
+        var sd = new RawSecurityDescriptor(new DirectoryInfo(temp!).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Owner | AccessControlSections.Access));
+        Assert.Equal("S-1-5-32-544", sd.Owner!.Value);
+        Assert.Null(PinnedExecutable.CheckDescriptor(sd, PinnedExecutable.AclRole.ParentFolder, "x"));
     }
 
     [Fact]

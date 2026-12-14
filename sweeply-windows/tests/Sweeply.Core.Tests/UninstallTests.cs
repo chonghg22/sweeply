@@ -748,7 +748,13 @@ public class ElevationTests
         string src = Path.GetDirectoryName(FakeApp.BuiltExe(@"src\Sweeply.Elevate", "sweeply-elevate.exe"))!;
         foreach (var f in Directory.EnumerateFiles(src, "sweeply-elevate.*"))
             File.Copy(f, Path.Combine(AppContext.BaseDirectory, Path.GetFileName(f)), overwrite: true);
-        return Path.Combine(AppContext.BaseDirectory, "sweeply-elevate.exe");
+        string helper = Path.Combine(AppContext.BaseDirectory, "sweeply-elevate.exe");
+        // 도우미가 시작하며 하는 점검을 여기서 먼저 해 보고, 실패하면 이유를 남긴다(도우미는 종료 코드만 남긴다)
+        Assert.Null(HelperIntegrity.Check(helper, singleFile: false));
+        var (temp, why) = AdminFolders.EnsureWithReason(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp"), "Sweeply-Uninstall");
+        Assert.True(temp is not null, why);
+        Assert.NotNull(AdminFolders.RegistryBackup());
+        return helper;
     }
 
     /// <summary>
