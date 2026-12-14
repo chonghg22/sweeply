@@ -14,6 +14,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Sweeply.Ui.Uninstall\Sweeply.Ui.Uninstall.csproj" />
+    <!-- 화면 스타일 · 테마(초안 A · B 팔레트)는 앱 본체에 있다 -->
+    <ProjectReference Include="..\..\src\Sweeply.App\Sweeply.App.csproj" />
     <ProjectReference Include="..\Sweeply.FakeUninstaller\Sweeply.FakeUninstaller.csproj" ReferenceOutputAssembly="false" />
     <Compile Include="..\TestKit\FakeApp.cs" Link="TestKit\FakeApp.cs" />
   </ItemGroup>

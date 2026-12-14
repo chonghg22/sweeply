@@ -28,7 +28,7 @@ public sealed class AppsUninstallPage : UserControl
         Resources.MergedDictionaries.Add(Ui.Resources);
         var root = new Grid();
         root.Children.Add(_body);
-        _dialogLayer.Bg("SmokeFillColorDefaultBrush");
+        _dialogLayer.Bg("Sw.Smoke");
         _dialogLayer.Children.Add(_dialogHost);
         root.Children.Add(_dialogLayer);
         Content = root;
@@ -134,7 +134,7 @@ public sealed class AppsUninstallPage : UserControl
 
     private UIElement Busy(int step, string title, string sub)
     {
-        var page = new StackPanel { Margin = new Thickness(36, 28, 36, 24) };
+        var page = new StackPanel().PageMargin();
         page.Children.Add(Header("앱 제거", Model.Target is { } t ? $"{AppNames.CleanName(t.Name)} · {title}" : title));
         page.Children.Add(Stepper(step));
         page.Children.Add(Card(Row(new ProgressBar { IsIndeterminate = true, Width = 120, Height = 4 }.VCenter(),
@@ -177,14 +177,14 @@ public sealed class AppsUninstallPage : UserControl
         buttons.Children.Add(ok);
         Grid.SetColumn(cancel, 2);
         buttons.Children.Add(cancel);
-        var footer = new Border { Child = buttons, CornerRadius = new CornerRadius(0, 0, 8, 8), BorderThickness = new Thickness(0, 1, 0, 0) }
-            .Bg("SolidBackgroundFillColorBaseBrush").Also(b => b.SetResourceReference(Border.BorderBrushProperty, "CardStrokeColorDefaultBrush"));
+        var footer = new Border { Child = buttons, CornerRadius = new CornerRadius(0, 0, 16, 16), BorderThickness = new Thickness(0, 1, 0, 0) }
+            .Bg("Sw.Surface2").Also(b => b.SetResourceReference(Border.BorderBrushProperty, "Sw.Line"));
         return new Border
         {
-            Width = width, MaxHeight = 860, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
+            Width = width, MaxHeight = 860, CornerRadius = new CornerRadius(16), BorderThickness = new Thickness(1),
             Child = new DockPanel { Children = { footer.Also(f => DockPanel.SetDock(f, Dock.Bottom)), Scroll(body) } },
             Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 32, ShadowDepth = 8, Opacity = 0.3 },
-        }.Bg("SolidBackgroundFillColorTertiaryBrush").Also(b => b.SetResourceReference(Border.BorderBrushProperty, "SurfaceStrokeColorDefaultBrush"));
+        }.Bg("Sw.Surface").Also(b => b.SetResourceReference(Border.BorderBrushProperty, "Sw.CardBorder"));
     }
 
     // ---- ① 진행 ----
@@ -193,7 +193,7 @@ public sealed class AppsUninstallPage : UserControl
     {
         var app = Model.Target!;
         var plan = Model.TargetPlan!;
-        var page = new StackPanel { Margin = new Thickness(36, 28, 36, 24) };
+        var page = new StackPanel().PageMargin();
         var r = Model.RunResult;
         page.Children.Add(Header("앱 제거", r is null ? $"{AppNames.CleanName(app.Name)} 제거 중 · 다른 화면으로 가도 계속 기다려요" : $"{AppNames.CleanName(app.Name)} · 제거 프로그램이 끝났어요"));
         page.Children.Add(Stepper(0));
@@ -251,7 +251,7 @@ public sealed class AppsUninstallPage : UserControl
         int moved = done.Count(o => o.Kind != LeftoverKind.registryKey);
         int keys = done.Count(o => o.Kind == LeftoverKind.registryKey);
 
-        var page = new StackPanel { Margin = new Thickness(36, 28, 36, 24) };
+        var page = new StackPanel().PageMargin();
         page.Children.Add(Header("앱 제거", "정리를 마쳤어요", Btn("앱 목록으로", "", click: () => _ = Model.BackToListAsync())));
         page.Children.Add(Stepper(3));
         var big = Row(Glyph("", 40, "SystemFillColorSuccessBrush").M(4, 0, 4, 0), V(

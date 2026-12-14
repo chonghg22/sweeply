@@ -11,7 +11,7 @@ internal static class Ui
 
     public static TextBlock T(string text, string style = "Body", double? size = null)
     {
-        var t = new TextBlock { Text = text, Style = S(style) };
+        var t = new TextBlock { Text = style == "Body" ? KeepAll(text) : text, Style = S(style) };
         if (size is double s) t.FontSize = s;
         return t;
     }
@@ -102,7 +102,7 @@ internal static class Ui
             content = H(g.M(0, 0, 8, 0), label);
             g.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1) });
         }
-        var b = new Button { Content = content, IsEnabled = enabled, Padding = new Thickness(12, 5, 12, 6) };
+        var b = new Button { Content = content, IsEnabled = enabled };
         if (accent) b.Style = S("AccentButtonStyle");
         return b;
     }
@@ -111,22 +111,64 @@ internal static class Ui
 
     public static CheckBox Check(bool on, bool enabled = true) => new() { IsChecked = on, IsEnabled = enabled, VerticalAlignment = VerticalAlignment.Center, MinWidth = 0, Padding = new Thickness(0) };
 
-    public static Border Divider() => new Border { Height = 1, Margin = new Thickness(0) }.Bg("DividerStrokeColorDefaultBrush");
+    public static Border Divider() => new Border { Height = 1, Margin = new Thickness(0) }.Bg("Sw.Line");
 
-    /// <summary>InfoBar. kind: info · caution · critical · neutral</summary>
+    /// <summary>안내 띠(초안의 OneDrive 안내 모양). kind: info · caution · critical · neutral</summary>
     public static Border InfoBar(string title, string message, string kind = "info", UIElement? action = null)
     {
-        string glyph = kind switch { "caution" => "\uE7BA", "critical" => "\uEA39", _ => "\uE946" };
-        string brush = kind switch { "caution" => "SystemFillColorCautionBrush", "critical" => "SystemFillColorCriticalBrush", "neutral" => "TextFillColorSecondaryBrush", _ => "AccentTextFillColorPrimaryBrush" };
-        var icon = new TextBlock { Text = glyph, Style = S("InfoIcon") }.Fg(brush);
-        var text = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 14, VerticalAlignment = VerticalAlignment.Center }.Fg("TextFillColorPrimaryBrush");
-        if (title.Length > 0) text.Inlines.Add(new System.Windows.Documents.Run(title + "  ") { FontWeight = FontWeights.SemiBold });
-        text.Inlines.Add(new System.Windows.Documents.Run(message));
+        string glyph = kind switch { "caution" => "", "critical" => "", "neutral" => "", _ => "" };
+        string brush = kind switch { "caution" => "Sw.Warn", "critical" => "Sw.Bad", "neutral" => "Sw.Muted", _ => "Sw.Info" };
+        var icon = new Border
+        {
+            Width = 30, Height = 30, CornerRadius = new CornerRadius(10), VerticalAlignment = VerticalAlignment.Top,
+            Child = Glyph(glyph, 15, brush),
+        }.Bg(kind == "info" ? "Sw.NoteIconBg" : "Sw.Surface");
+        if (Shell.Theme.IsDark) { icon.Width = 20; icon.Background = null; }
+        var text = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, LineHeight = 19 };
+        if (title.Length > 0) text.Inlines.Add(new System.Windows.Documents.Run(title + " ") { FontWeight = FontWeights.Bold });
+        text.Inlines.Add(new System.Windows.Documents.Run(KeepAll(message)));
         return new Border
         {
             Style = S(kind switch { "caution" => "InfoBarCaution", "critical" => "InfoBarCritical", "neutral" => "InfoBarNeutral", _ => "InfoBar" }),
-            Child = Row(icon, text, action, 10),
+            Child = Row(icon, text, action, 12),
         };
+    }
+
+    /// <summary>
+    /// 한글을 어절 단위로만 줄바꿈하게 한다(CSS word-break: keep-all). WPF는 한글 음절 사이 어디서나 줄을 바꾸므로
+    /// 공백이 아닌 글자 사이에 WORD JOINER(U+2060)를 넣는다. 화면에 보이는 글자는 같다.
+    /// </summary>
+    public static string KeepAll(string text)
+    {
+        if (text.Length < 2 || !text.Any(c => c is >= '가' and <= '힣')) return text;
+        var sb = new System.Text.StringBuilder(text.Length * 2);
+        for (int i = 0; i < text.Length; i++)
+        {
+            sb.Append(text[i]);
+            if (i + 1 < text.Length && IsHangul(text[i]) && IsHangul(text[i + 1])) sb.Append('⁠');
+        }
+        return sb.ToString();
+        static bool IsHangul(char c) => c is >= '가' and <= '힣';
+    }
+
+    /// <summary>페이지 바깥 여백(테마마다 다르다: A 32·26, B 28·22)</summary>
+    public static T PageMargin<T>(this T element) where T : FrameworkElement
+    {
+        element.SetResourceReference(FrameworkElement.MarginProperty, "Sw.PageMargin");
+        return element;
+    }
+
+    /// <summary>페이지 바탕 세로 줄</summary>
+    public static StackPanel PagePanel() => new StackPanel().PageMargin();
+
+    /// <summary>색 문자열(#RRGGBB) → 붓. alpha는 0~1</summary>
+    public static SolidColorBrush Hex(string hex, double alpha = 1)
+    {
+        var c = (Color)ColorConverter.ConvertFromString(hex);
+        c.A = (byte)Math.Round(255 * alpha);
+        var b = new SolidColorBrush(c);
+        b.Freeze();
+        return b;
     }
 
     public static ScrollViewer Scroll(UIElement content) => new()
@@ -139,10 +181,12 @@ internal static class Ui
     /// <summary>페이지 머리: 제목 + 한 줄 설명 + 오른쪽 단추들</summary>
     public static Grid Header(string title, string subtitle, params UIElement[] actions)
     {
-        var text = V(T(title, "PageTitle"), T(subtitle, "Secondary", 13).M(0, 4, 0, 0));
+        var sub = T(subtitle, "Secondary", 13).M(0, 4, 0, 0);
+        sub.TextWrapping = TextWrapping.Wrap;
+        var text = V(T(title, "PageTitle"), sub);
         var right = H(actions);
-        foreach (FrameworkElement a in actions) a.Margin = new Thickness(8, 0, 0, 0);
-        return Row(null, text, right, 0).M(0, 0, 0, 16);
+        foreach (FrameworkElement a in actions) a.Margin = new Thickness(10, 0, 0, 0);
+        return Row(null, text, right, 0).M(0, 0, 0, 18);
     }
 
     public static Brush? Res(string key) => Application.Current.TryFindResource(key) as Brush;

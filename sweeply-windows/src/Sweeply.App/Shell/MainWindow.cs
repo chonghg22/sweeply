@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -12,19 +11,20 @@ using static Sweeply.App.Views.Ui;
 namespace Sweeply.App.Shell;
 
 /// <summary>
-/// 앱 창: 왼쪽 탐색(<see cref="Pages.All"/>에서 만든다) + 본문 + 확인 창 층(ContentDialog 모양).
+/// 앱 창: 왼쪽 탐색(<see cref="Sidebar"/>, <see cref="Pages.All"/>에서 만든다) + 본문 + 확인 창 층.
+/// 테마가 바뀌면(<see cref="Theme.Changed"/>) 사이드바와 페이지를 그 테마의 레이아웃으로 다시 만든다. 상태는 뷰모델에 있어 그대로다.
 /// </summary>
 public sealed class MainWindow : Window
 {
-    private readonly StackPanel _nav = new();
-    private readonly StackPanel _footer = new();
+    private readonly ContentControl _side = new();
+    private readonly ColumnDefinition _sideColumn = new();
     private readonly ContentControl _body = new();
     private readonly Grid _dialogLayer = new() { Visibility = Visibility.Collapsed };
     private readonly ContentControl _dialogHost = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     private readonly Grid _main = new();
     private readonly Dictionary<string, FrameworkElement> _pages = [];
-    private readonly Dictionary<string, RadioButton> _navItems = [];
-    private readonly DiskCard _disk = new();
+    private Sidebar? _sidebar;
+    private bool _builtDark;
     private Action<bool>? _closeDialog;
     internal DateTime DialogOpenedAt { get; private set; }
 
@@ -34,106 +34,109 @@ public sealed class MainWindow : Window
     public AppServices Services { get; }
     public string CurrentPage { get; private set; } = "";
 
-    public MainWindow(Func<IConfirmService, AppServices> createServices, string startPage = "scan")
+    /// <summary>지금 그린 레이아웃이 다크(B)인가(시험용)</summary>
+    internal bool IsDarkLayout => _builtDark;
+    internal Sidebar? CurrentSidebar => _sidebar;
+
+    public MainWindow(Func<IConfirmService, AppServices> createServices, string startPage = "home")
     {
         Title = "Sweeply";
-        Width = 1180;
-        Height = 1000;
+        // 초안 크기 1280×860. 화면이 작으면 작업 영역에 맞춘다
+        Width = Math.Min(1280, SystemParameters.WorkArea.Width - 40);
+        Height = Math.Min(860, SystemParameters.WorkArea.Height - 40);
         MinWidth = 900;
         MinHeight = 600;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         // 글꼴: Segoe UI Variable Text → Segoe UI → Malgun Gothic(한글)
         FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI, Malgun Gothic");
+        this.Bg("Sw.Bg");
         Services = createServices(new DialogConfirmService(this));
+        Services.Navigate = Navigate;
 
-        _main.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(248) });
+        _main.ColumnDefinitions.Add(_sideColumn);
         _main.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-        var side = new DockPanel { Margin = new Thickness(8, 6, 8, 12) };
-        var brand = H(
-            new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(7), Child = Glyph("\uE945", 15, "TextOnAccentFillColorPrimaryBrush") }.Bg("AccentFillColorDefaultBrush"),
-            T("Sweeply", "BodyStrong", 15).M(10, 0, 0, 0).VCenter(),
-            Tag("미리보기", "neutral"));
-        brand.Margin = new Thickness(10, 6, 0, 18);
-        DockPanel.SetDock(brand, Dock.Top);
-        side.Children.Add(brand);
-        var bottom = V(_disk.M(0, 0, 0, 8), _footer);
-        DockPanel.SetDock(bottom, Dock.Bottom);
-        side.Children.Add(bottom);
-        side.Children.Add(_nav);
-        _main.Children.Add(side);
-
-        var bodyLayer = new Border
-        {
-            CornerRadius = new CornerRadius(8, 0, 0, 0),
-            BorderThickness = new Thickness(1, 1, 0, 0),
-            Child = _body,
-        }.Bg("LayerFillColorDefaultBrush").Also(b => b.SetResourceReference(Border.BorderBrushProperty, "CardStrokeColorDefaultBrush"));
+        _main.Children.Add(_side);
+        var bodyLayer = new Border { Child = _body }.Bg("Sw.Bg");
         Grid.SetColumn(bodyLayer, 1);
         _main.Children.Add(bodyLayer);
 
         var root = new Grid();
         root.Children.Add(_main);
-        _dialogLayer.SetResourceReference(Panel.BackgroundProperty, "SmokeFillColorDefaultBrush");
+        _dialogLayer.SetResourceReference(Panel.BackgroundProperty, "Sw.Smoke");
         _dialogLayer.Children.Add(_dialogHost);
         root.Children.Add(_dialogLayer);
         Content = root;
 
-        foreach (var page in Pages.All) AddNavItem(page);
+        // 저장된 테마(명령줄 --theme이 있으면 그것)를 적용하고, 설정에서 바꾸면 바로 따른다
+        Theme.ApplySaved(Services.Settings.Theme);
+        Services.Settings.PropertyChanged += OnSettingsChanged;
+        Theme.Changed += OnThemeChanged;
+        Services.SmartScan.PropertyChanged += OnVmChanged;
+        Services.LargeFiles.PropertyChanged += OnVmChanged;
+        Closed += (_, _) =>
+        {
+            Theme.Changed -= OnThemeChanged;
+            Services.Settings.PropertyChanged -= OnSettingsChanged;
+            Services.SmartScan.PropertyChanged -= OnVmChanged;
+            Services.LargeFiles.PropertyChanged -= OnVmChanged;
+        };
+
         PreviewKeyDown += OnPreviewKeyDown;
-        Navigate(startPage);
+        BuildChrome();
+        Navigate(Pages.Exists(startPage) ? startPage : "home");
     }
 
-    private void AddNavItem(PageInfo page)
+    private void OnSettingsChanged(object? sender, PropertyChangedEventArgs e)
     {
-        var label = T(page.Title, "Body").VCenter().M(14, 0, 0, 0);
-        label.TextWrapping = TextWrapping.NoWrap;
-        var row = H(Glyph(page.Glyph, 16).Also(g => g.Width = 20), label);
-        var dock = new DockPanel { LastChildFill = true };
-        if (page.Badge?.Invoke(Services) is { } badgeSource)
+        if (e.PropertyName is nameof(SettingsViewModel.Theme)) Theme.SetChoice(Services.Settings.Theme);
+    }
+
+    private void OnThemeChanged()
+    {
+        if (!Dispatcher.CheckAccess())
         {
-            var badge = T("", "Secondary").VCenter().M(0, 0, 4, 0).Fg("AccentTextFillColorPrimaryBrush")
-                .Bind(TextBlock.TextProperty, badgeSource, nameof(INavBadge.Badge));
-            badge.FontWeight = FontWeights.SemiBold;
-            DockPanel.SetDock(badge, Dock.Right);
-            dock.Children.Add(badge);
+            Dispatcher.BeginInvoke(OnThemeChanged);
+            return;
         }
-        dock.Children.Add(row);
-        var item = new RadioButton { Style = S("NavItem"), Content = dock, HorizontalContentAlignment = HorizontalAlignment.Stretch }
-            .Named(page.Title);
-        item.Checked += (_, _) => Navigate(page.Key);
-        _navItems[page.Key] = item;
-        (page.Placement == NavPlacement.Footer ? _footer : _nav).Children.Add(item);
+        if (_builtDark == Theme.IsDark && _sidebar is not null) return;
+        // 레이아웃이 다른 테마로: 사이드바와 페이지를 새로 만든다(뷰모델 · 진행 중인 작업은 그대로)
+        foreach (var page in _pages.Values) (page as IDetachable)?.Detach();
+        _pages.Clear();
+        string current = CurrentPage.Length > 0 ? CurrentPage : "home";
+        CurrentPage = "";
+        BuildChrome();
+        Navigate(current);
+    }
+
+    private void BuildChrome()
+    {
+        _builtDark = Theme.IsDark;
+        _sidebar = new Sidebar(Services, Navigate, rail: _builtDark);
+        _sideColumn.Width = new GridLength(_sidebar.Width);
+        _side.Content = _sidebar.Root;
     }
 
     /// <summary>페이지로 간다(처음이면 만든다).</summary>
     public void Navigate(string key)
     {
+        if (!Pages.Exists(key)) key = "home";
         var page = Pages.Get(key);
         if (!_pages.TryGetValue(key, out var view))
         {
             view = page.Create(Services);
             _pages[key] = view;
-            if (view.DataContext is null && TryVm(key) is INotifyPropertyChanged vm)
-                vm.PropertyChanged += OnVmChanged;
         }
+        bool changed = CurrentPage != key;
         CurrentPage = key;
-        _body.Content = view;
-        if (_navItems.TryGetValue(key, out var nav) && nav.IsChecked != true) nav.IsChecked = true;
-        page.OnShown?.Invoke(Services);
+        if (changed || _body.Content != view) _body.Content = view;
+        _sidebar?.Select(key);
+        if (changed) page.OnShown?.Invoke(Services);
     }
-
-    private object? TryVm(string key) => key switch
-    {
-        "scan" => Services.SmartScan,
-        "large" => Services.LargeFiles,
-        _ => null,
-    };
 
     private void OnVmChanged(object? sender, PropertyChangedEventArgs e)
     {
         // 정리 · 이동이 끝나면 디스크 여유 공간을 다시 읽는다
-        if (e.PropertyName is "" or nameof(SmartScanViewModel.State)) _disk.Refresh();
+        if (e.PropertyName is "" or nameof(SmartScanViewModel.State)) Dispatcher.BeginInvoke(() => _sidebar?.RefreshDisk());
     }
 
     // ---- 확인 창 층 ----
@@ -205,41 +208,5 @@ public sealed class MainWindow : Window
     {
         public Task<bool> ConfirmCleanAsync(CleanPlan plan) => window.ShowDialogAsync(close => new CleanConfirmDialog(plan, close));
         public Task<bool> ConfirmTrashAsync(TrashPlan plan) => window.ShowDialogAsync(close => new TrashConfirmDialog(plan, close));
-    }
-}
-
-/// <summary>왼쪽 아래 시스템 드라이브 카드(여유 공간)</summary>
-internal sealed class DiskCard : Border
-{
-    private readonly TextBlock _name = T("", "Secondary");
-    private readonly TextBlock _free = T("", "Subtitle").M(0, 2, 0, 8);
-    private readonly ProgressBar _bar = new() { Height = 4, Maximum = 100 };
-    private readonly TextBlock _detail = T("", "Secondary").M(0, 8, 0, 0);
-
-    public DiskCard()
-    {
-        Style = S("Card");
-        Padding = new Thickness(14, 12, 14, 12);
-        Child = V(_name, _free, _bar, _detail);
-        Refresh();
-    }
-
-    public void Refresh()
-    {
-        try
-        {
-            string root = Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.Windows)) ?? @"C:\";
-            var d = new DriveInfo(root);
-            string label = string.IsNullOrWhiteSpace(d.VolumeLabel) ? "로컬 디스크" : d.VolumeLabel;
-            _name.Text = $"{label} ({root.TrimEnd('\\')})";
-            _free.Text = $"{Sizes.Format(d.AvailableFreeSpace)} 여유";
-            double used = d.TotalSize == 0 ? 0 : 100.0 * (d.TotalSize - d.TotalFreeSpace) / d.TotalSize;
-            _bar.Value = used;
-            _detail.Text = $"전체 {Sizes.Format(d.TotalSize)} · {used:0}% 사용";
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            Visibility = Visibility.Collapsed;
-        }
     }
 }

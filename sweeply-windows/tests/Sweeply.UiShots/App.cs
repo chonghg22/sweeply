@@ -53,7 +53,7 @@ public static class Program
 
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly; // PrintWindow가 WPF 내용을 그리려면
-        app.ThemeMode = theme == "dark" ? ThemeMode.Dark : ThemeMode.Light;
+        Sweeply.App.App.Configure(app, theme == "dark" ? "dark" : "light");
         var view = new AiConnectView(connector) { CopyToClipboard = _ => { } };
         view.Press(AiClient.ClaudeDesktop, connect: true); // 화면 초안처럼: Claude Desktop 연결 직후
         var window = new Window

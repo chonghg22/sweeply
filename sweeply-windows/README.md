@@ -24,10 +24,12 @@ sweeply-windows/
     Elevation/              UAC 도우미와의 약속: 파이프(관리자 · SYSTEM만) · 요청(항목 ID만) · 도우미 쪽 검증(ElevatedService)
   src/Sweeply.Scan/         sweeply-scan.exe (읽기 전용 CLI)
   src/Sweeply.App/          Sweeply.exe (WPF, .NET 10 Fluent 테마, 자체 포함 단일 exe)
-    Shell/Pages.cs          왼쪽 탐색 페이지 등록부(한 줄 = 한 페이지)
+    Shell/Pages.cs          왼쪽 탐색 페이지 등록부(한 줄 = 한 페이지, 묶음 · 레일 이름 · 홈 타일 색)
+    Shell/Theme.cs          테마: 시스템 따르기(기본, AppsUseLightTheme) · 라이트(초안 A) · 다크(초안 B), 바꾸면 사이드바 · 홈 · 스캔 레이아웃도 바뀜
+    Themes/Light.xaml · Dark.xaml  초안 A · B 팔레트(Sw.* 토큰 + Fluent 키 덮어쓰기). 두 파일의 키는 같아야 한다
     Services/Engine.cs      화면 → Sweeply.Core 입구(CoreEngine). Cleaner를 아는 유일한 앱 파일
     ViewModels/             WPF 없이 시험하는 뷰모델(스마트 스캔 · 큰 파일 · 설정)
-    Views/                  코드로 짠 화면(초안 ui-draft-v1과 같은 모양)
+    Views/                  코드로 짠 화면(홈 A · B, 스마트 스캔 A · B, 큰 파일 · 설정 · 확인 창 · 곧 나와요)
   src/Sweeply.Elevate/      다음 버전 관리자 도우미 소스(기본 솔루션과 패키지 대상에서 제외)
   src/Sweeply.Ui.Uninstall/ 앱 제거 화면(WPF UserControl + 뷰모델). 앱 본체가 참조해 탐색 항목에 넣는다
   tests/Sweeply.FakeUninstaller/ 가짜 제거 프로그램(시험 키 · 임시 폴더만 다룸)
@@ -62,6 +64,7 @@ CI: `.github/workflows/windows.yml`(windows-latest) — 빌드, 시험(심볼릭
 ```powershell
 dotnet publish src/Sweeply.App -p:PublishProfile=win-x64     # → src/Sweeply.App/bin/publish/win-x64/Sweeply.exe
 dotnet run --project tools/Sweeply.Screens -- --mode real --theme dark --out shots   # 화면 캡처(정리하지 않음)
+dotnet run --project tools/Sweeply.Screens -- --mode v2 --theme light --sizes 1280x860,900x600 --out shots   # 라이트 · 다크 전 화면(창을 연 채 테마 전환)
 ```
 
 NativeAOT를 로컬에서 게시하려면 Visual Studio의 "C++를 사용한 데스크톱 개발"(링커 + Windows SDK)이 필요하다. `Sweeply.Core`는 `IsAotCompatible`(트리밍 · AOT 분석기 경고 = 오류).

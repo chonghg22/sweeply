@@ -39,7 +39,14 @@ public sealed record AppSettings
     /// <summary>새 버전 알림. 기본은 꺼짐. 켜면 GitHub Releases를 하루 한 번 익명으로 확인만 한다(자동 설치 없음).</summary>
     public bool UpdateCheckEnabled { get; init; }
     public DateTimeOffset? LastUpdateCheck { get; init; }
+
+    /// <summary>화면 테마. 기본은 Windows 설정(앱 모드)을 따른다.</summary>
+    public ThemeChoice Theme { get; init; } = ThemeChoice.System;
 }
+
+/// <summary>설정의 테마 고르기: 시스템 설정 따르기(기본) · 라이트(초안 A) · 다크(초안 B)</summary>
+[System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<ThemeChoice>))]
+public enum ThemeChoice { System, Light, Dark }
 
 public interface ISettingsStore
 {

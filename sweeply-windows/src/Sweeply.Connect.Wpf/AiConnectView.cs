@@ -8,7 +8,7 @@ namespace Sweeply.Connect.Wpf;
 /// <summary>
 /// AI 연결 페이지(화면 5-ai-connect): Claude Desktop · Claude Code · Cursor에 sweeply-mcp를 등록 · 해제한다.
 /// 앱 본체의 페이지 자리에 그대로 넣는다: <c>new AiConnectView(new McpConnector(ConnectPaths.Current, mcpExePath))</c>.
-/// 색은 모두 WPF Fluent 테마 리소스(<c>TextFillColorPrimaryBrush</c> 등)라 앱의 라이트 · 다크를 따른다.
+/// 글자 · 카드 · 꼬리표 · 단추 스타일과 색은 앱 본체의 테마(Styles.xaml · Themes/Light.xaml · Themes/Dark.xaml)를 리소스 이름으로 찾는다.
 /// 이 페이지는 설정 파일만 고친다(<see cref="McpConnector"/>). 프로세스 실행 · 파일 삭제는 하지 않는다.
 /// </summary>
 public sealed class AiConnectView : UserControl
@@ -24,7 +24,7 @@ public sealed class AiConnectView : UserControl
     {
         _connector = connector;
         FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI, Malgun Gothic");
-        var page = new StackPanel { Margin = new Thickness(36, 28, 36, 24), MaxWidth = 1000, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var page = new StackPanel { MaxWidth = 1000, HorizontalAlignment = HorizontalAlignment.Stretch }.PageMargin();
 
         var refresh = Btn("새로 고침", "");
         refresh.Click += (_, _) => Refresh();
@@ -145,10 +145,10 @@ public sealed class AiConnectView : UserControl
             Row(null, T(connected ? "연결 해제하기 · 터미널에서 한 번 실행해요" : "직접 설정하기 · 터미널에서 한 번 실행해요", "Caption").VCenter(), copy, 0),
             new Border
             {
-                CornerRadius = new CornerRadius(4), Padding = new Thickness(12, 8, 12, 9), Margin = new Thickness(0, 8, 0, 6),
+                CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 8, 12, 9), Margin = new Thickness(0, 8, 0, 6),
                 Child = new TextBlock { Text = command, TextWrapping = TextWrapping.Wrap, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 13 }
                     .Fg("TextFillColorPrimaryBrush"),
-            }.Bg("ControlFillColorTertiaryBrush"),
+            }.Bg("Sw.Surface2"),
             T("경로는 이 PC에 맞게 자동으로 채워져요. 새로 여는 Claude Code부터 적용돼요.", "Caption"));
     }
 
@@ -159,9 +159,9 @@ public sealed class AiConnectView : UserControl
         var t = new TextBlock { Text = text };
         switch (style)
         {
-            case "Title": t.FontSize = 28; t.FontWeight = FontWeights.SemiBold; break;
-            case "BodyStrong": t.FontSize = 14; t.FontWeight = FontWeights.SemiBold; t.TextTrimming = TextTrimming.CharacterEllipsis; break;
-            case "Section": t.FontSize = 14; t.FontWeight = FontWeights.SemiBold; t.Margin = new Thickness(2, 18, 0, 8); break;
+            case "Title": t.SetResourceReference(StyleProperty, "PageTitle"); return t;
+            case "BodyStrong": t.SetResourceReference(StyleProperty, "BodyStrong"); return t;
+            case "Section": t.SetResourceReference(StyleProperty, "SectionHeader"); return t;
             case "Caption": t.FontSize = 12; t.TextWrapping = TextWrapping.Wrap; t.Fg("TextFillColorSecondaryBrush"); return t;
             default: t.FontSize = 14; t.TextWrapping = TextWrapping.Wrap; break;
         }
@@ -174,17 +174,13 @@ public sealed class AiConnectView : UserControl
         VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center,
     }.Fg(brush);
 
-    private static Border StatusTag(string text, string kind) => new Border
+    /// <summary>꼬리표(앱 본체 Styles.xaml의 TagSuccess · TagCaution · TagCritical · TagNeutral)</summary>
+    private static Border StatusTag(string text, string kind)
     {
-        CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 1, 6, 2), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
-        Child = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.SemiBold }.Fg("TextFillColorPrimaryBrush"),
-    }.Bg(kind switch
-    {
-        "success" => "SystemFillColorSuccessBackgroundBrush",
-        "caution" => "SystemFillColorCautionBackgroundBrush",
-        "critical" => "SystemFillColorCriticalBackgroundBrush",
-        _ => "SystemFillColorNeutralBackgroundBrush",
-    });
+        var b = new Border { Child = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.Bold } };
+        b.SetResourceReference(StyleProperty, kind switch { "success" => "TagSuccess", "caution" => "TagCaution", "critical" => "TagCritical", _ => "TagNeutral" });
+        return b;
+    }
 
     private static Button Btn(string text, string? glyph = null, bool accent = false, bool enabled = true)
     {
@@ -194,41 +190,34 @@ public sealed class AiConnectView : UserControl
             var g = new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 14, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
             content = H(g, new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center });
         }
-        var b = new Button { Content = content, IsEnabled = enabled, Padding = new Thickness(12, 5, 12, 6) };
-        if (!enabled) b.Opacity = 0.45;
+        var b = new Button { Content = content, IsEnabled = enabled };
         if (accent) b.SetResourceReference(StyleProperty, "AccentButtonStyle");
         return b;
     }
 
     private static Border Card(UIElement child, Thickness? padding = null)
     {
-        var b = new Border
-        {
-            Child = child, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
-            Padding = padding ?? new Thickness(16, 12, 16, 12), Margin = new Thickness(0, 0, 0, 4),
-        }.Bg("CardBackgroundFillColorDefaultBrush");
-        b.SetResourceReference(Border.BorderBrushProperty, "CardStrokeColorDefaultBrush");
+        // 앱 본체의 카드 스타일(테마 토큰: 라이트는 그림자, 다크는 테두리)
+        var b = new Border { Child = child };
+        b.SetResourceReference(StyleProperty, "Card");
+        if (padding is { } p) b.Padding = p;
         return b;
     }
 
     private static Border InfoBar(string title, string message, string kind)
     {
-        var icon = Glyph(kind == "critical" ? "" : "", 16, kind == "critical" ? "SystemFillColorCriticalBrush" : "AccentTextFillColorPrimaryBrush");
+        var icon = Glyph(kind == "critical" ? "" : "", 15, kind == "critical" ? "Sw.Bad" : "Sw.Info");
         icon.VerticalAlignment = VerticalAlignment.Top;
-        icon.Margin = new Thickness(0, 1, 0, 0);
-        var text = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 14, VerticalAlignment = VerticalAlignment.Center }.Fg("TextFillColorPrimaryBrush");
-        if (title.Length > 0) text.Inlines.Add(new Run(title + "  ") { FontWeight = FontWeights.SemiBold });
+        icon.Margin = new Thickness(0, 2, 0, 0);
+        var text = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, LineHeight = 19 };
+        if (title.Length > 0) text.Inlines.Add(new Run(title + " ") { FontWeight = FontWeights.Bold });
         text.Inlines.Add(new Run(message));
-        var b = new Border
-        {
-            CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), Padding = new Thickness(14, 10, 14, 10),
-            Child = Row(icon, text, null, 12),
-        }.Bg(kind == "critical" ? "SystemFillColorCriticalBackgroundBrush" : "SystemFillColorAttentionBackgroundBrush");
-        b.SetResourceReference(Border.BorderBrushProperty, "CardStrokeColorDefaultBrush");
+        var b = new Border { Child = Row(icon, text, null, 12) };
+        b.SetResourceReference(StyleProperty, kind == "critical" ? "InfoBarCritical" : "InfoBar");
         return b;
     }
 
-    private static Border Divider() => new Border { Height = 1 }.Bg("DividerStrokeColorDefaultBrush");
+    private static Border Divider() => new Border { Height = 1 }.Bg("Sw.Line");
 
     private static Grid Header(string title, string subtitle, UIElement action) =>
         Row(null, V(T(title, "Title"), T(subtitle, "Caption").M(0, 4, 0, 0)), action, 0).M(0, 0, 0, 16);
@@ -280,6 +269,13 @@ internal static class UiExtensions
     public static T M<T>(this T e, double l, double t, double r, double b) where T : FrameworkElement
     {
         e.Margin = new Thickness(l, t, r, b);
+        return e;
+    }
+
+    /// <summary>페이지 바깥 여백(앱 테마 토큰 Sw.PageMargin)</summary>
+    public static T PageMargin<T>(this T e) where T : FrameworkElement
+    {
+        e.SetResourceReference(FrameworkElement.MarginProperty, "Sw.PageMargin");
         return e;
     }
 

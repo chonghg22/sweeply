@@ -24,7 +24,7 @@ internal sealed class LeftoversView : UserControl
     {
         var scan = vm.Scan!;
         var app = vm.Target!;
-        var page = new DockPanel { Margin = new Thickness(36, 28, 36, 20) };
+        var page = new DockPanel().PageMargin();
         var top = V(Header("앱 제거", $"남은 흔적 찾기 끝 · {Math.Max(1, (int)Math.Round(scan.Elapsed.TotalSeconds))}초 걸렸어요 · 찾기는 아무것도 지우지 않아요",
             Btn("다시 찾기", "", click: () => _ = vm.ScanAsync())), AppsUninstallPage.Stepper(1));
         DockPanel.SetDock(top, Dock.Top);

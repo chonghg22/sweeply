@@ -6,7 +6,10 @@ using System.Windows.Media;
 
 namespace Sweeply.Ui.Uninstall;
 
-/// <summary>코드로 화면을 짜는 작은 도우미(2단계 UI 초안과 같은 모양). 색은 모두 Fluent 테마 리소스(라이트 · 다크 자동).</summary>
+/// <summary>
+/// 코드로 화면을 짜는 작은 도우미. 글자 · 카드 · 꼬리표 · 단추 스타일과 색은 앱 본체의 테마(Sweeply.App의 Styles.xaml ·
+/// Themes/Light.xaml(초안 A) · Themes/Dark.xaml(초안 B))에서 찾는다. 이 어셈블리의 사전에는 글꼴만 있다.
+/// </summary>
 internal static class Ui
 {
     private static readonly ResourceDictionary Styles = new()
@@ -123,32 +126,41 @@ internal static class Ui
             content = H(g.M(0, 0, 8, 0), label);
             g.SetBinding(TextBlock.ForegroundProperty, new Binding("Foreground") { RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(Button), 1) });
         }
-        var b = new Button { Content = content, IsEnabled = enabled, Padding = new Thickness(12, 5, 12, 6) };
+        var b = new Button { Content = content, IsEnabled = enabled };
         if (accent && AppStyle("AccentButtonStyle") is { } st) b.Style = st;
         if (click is not null) b.Click += (_, _) => click();
         return b;
     }
 
-    public static Border Divider() => new Border { Height = 1 }.Bg("DividerStrokeColorDefaultBrush");
+    public static Border Divider() => new Border { Height = 1 }.Bg("Sw.Line");
 
-    /// <summary>InfoBar. kind: info · caution · critical · neutral · success</summary>
+    /// <summary>안내 띠(앱 본체의 Views/Ui.InfoBar와 같은 모양). kind: info · caution · critical · neutral · success</summary>
     public static Border InfoBar(string title, string message, string kind = "info", UIElement? action = null)
     {
-        string glyph = kind switch { "caution" => "", "critical" => "", "success" => "", _ => "" };
-        string brush = kind switch
+        string glyph = kind switch { "caution" => "", "critical" => "", "success" => "", "neutral" => "", _ => "" };
+        string brush = kind switch { "caution" => "Sw.Warn", "critical" => "Sw.Bad", "success" => "Sw.Ok", "neutral" => "Sw.Muted", _ => "Sw.Info" };
+        var icon = new Border
         {
-            "caution" => "SystemFillColorCautionBrush", "critical" => "SystemFillColorCriticalBrush", "success" => "SystemFillColorSuccessBrush",
-            "neutral" => "TextFillColorSecondaryBrush", _ => "AccentTextFillColorPrimaryBrush",
-        };
-        var icon = new TextBlock { Text = glyph, Style = S("InfoIcon") }.Fg(brush);
-        var text = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 14, VerticalAlignment = VerticalAlignment.Center }.Fg("TextFillColorPrimaryBrush");
-        if (title.Length > 0) text.Inlines.Add(new Run(title + "  ") { FontWeight = FontWeights.SemiBold });
+            Width = 30, Height = 30, CornerRadius = new CornerRadius(10), VerticalAlignment = VerticalAlignment.Top,
+            Child = Glyph(glyph, 15, brush),
+        }.Bg(kind == "info" ? "Sw.NoteIconBg" : "Sw.Surface");
+        // 다크(초안 B)는 그림자 토큰이 비어 있고 아이콘에 바탕이 없다
+        if (Application.Current?.TryFindResource("Sw.CardShadow") is null) { icon.Width = 20; icon.Background = null; }
+        var text = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, LineHeight = 19 };
+        if (title.Length > 0) text.Inlines.Add(new Run(title + " ") { FontWeight = FontWeights.Bold });
         text.Inlines.Add(new Run(message));
         return new Border
         {
             Style = S(kind switch { "caution" => "InfoBarCaution", "critical" => "InfoBarCritical", "neutral" => "InfoBarNeutral", _ => "InfoBar" }),
-            Child = Row(icon, text, action, 10),
+            Child = Row(icon, text, action, 12),
         };
+    }
+
+    /// <summary>페이지 바깥 여백(앱 테마 토큰 Sw.PageMargin)</summary>
+    public static T PageMargin<T>(this T element) where T : FrameworkElement
+    {
+        element.SetResourceReference(FrameworkElement.MarginProperty, "Sw.PageMargin");
+        return element;
     }
 
     public static ScrollViewer Scroll(UIElement content) => new()
@@ -161,18 +173,18 @@ internal static class Ui
     /// <summary>페이지 머리: 제목 + 한 줄 설명 + 오른쪽 단추들</summary>
     public static Grid Header(string title, string subtitle, params UIElement[] actions)
     {
-        var text = V(T(title, "PageTitle"), T(subtitle, "Secondary", 13).M(0, 4, 0, 0));
+        var text = V(T(title, "PageTitle"), T(subtitle, "Secondary", 13).Also(t => t.TextWrapping = TextWrapping.Wrap).M(0, 4, 0, 0));
         var right = H(actions);
-        foreach (FrameworkElement a in actions) a.Margin = new Thickness(8, 0, 0, 0);
-        return Row(null, text, right, 0).M(0, 0, 0, 16);
+        foreach (FrameworkElement a in actions) a.Margin = new Thickness(10, 0, 0, 0);
+        return Row(null, text, right, 0).M(0, 0, 0, 18);
     }
 
     /// <summary>고정폭 글꼴 명령 상자</summary>
     public static Border Code(string text) => new Border
     {
-        CornerRadius = new CornerRadius(4), Padding = new Thickness(10, 6, 10, 7), Margin = new Thickness(0, 4, 0, 0),
+        CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 6, 10, 7), Margin = new Thickness(0, 4, 0, 0),
         Child = new TextBlock { Text = text, FontFamily = Mono, FontSize = 13, TextWrapping = TextWrapping.Wrap }.Fg("TextFillColorPrimaryBrush"),
-    }.Bg("ControlFillColorTertiaryBrush");
+    }.Bg("Sw.Surface2");
 
     /// <summary>앱 머리글자 상자</summary>
     public static Border Initial(string name, double size, double font)
@@ -182,7 +194,7 @@ internal static class Ui
         {
             Width = size, Height = size, CornerRadius = new CornerRadius(size / 5.5), BorderThickness = new Thickness(1),
             Child = new TextBlock { Text = first, Style = S("BodyStrong"), FontSize = font, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
-        }.Bg("ControlFillColorSecondaryBrush").Also(b => b.SetResourceReference(Border.BorderBrushProperty, "CardStrokeColorDefaultBrush"));
+        }.Bg("Sw.GlyphTile").Also(b => b.SetResourceReference(Border.BorderBrushProperty, "Sw.CardBorder"));
     }
 
     public static string Bytes(long b) => Sweeply.Core.Format.Bytes(b);

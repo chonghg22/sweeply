@@ -19,7 +19,7 @@ internal sealed class AppListView : UserControl
     public AppListView(UninstallViewModel vm)
     {
         _vm = vm;
-        var page = new DockPanel { Margin = new Thickness(36, 28, 36, 24) };
+        var page = new DockPanel().PageMargin();
         var header = Header("앱 제거", "공식 제거 프로그램으로 지운 뒤, 남은 설정 · 캐시 · 바로가기 · 레지스트리까지 찾아 정리해요",
             Btn("새로 고침", "", click: () => _ = _vm.RefreshAsync()));
         _subtitle = (TextBlock)((StackPanel)((Grid)header).Children[0]).Children[1];
@@ -40,6 +40,8 @@ internal sealed class AppListView : UserControl
         DockPanel.SetDock(left, Dock.Left);
         page.Children.Add(left);
         page.Children.Add(Scroll(_detail).M(20, 0, 0, 0));
+        // 창이 좁으면 목록을 줄여 오른쪽 설명이 읽을 만한 폭을 갖게 한다(최소 창 900에서도)
+        page.SizeChanged += (_, e) => left.Width = Math.Clamp(e.NewSize.Width * 0.45, 280, 380);
         Content = page;
         Update();
     }
@@ -62,7 +64,7 @@ internal sealed class AppListView : UserControl
             string kind = a.Source == AppSource.msix ? "스토어" : a.Source == AppSource.win32User ? "데스크톱 · 이 사용자" : "데스크톱 · 모든 사용자";
             var row = Row(Initial(a.Name, 32, 14), V(name, T($"{a.Publisher ?? "게시자 없음"} · {kind}", "Secondary")).VCenter(),
                 T(a.EstimatedSize is { } s ? Bytes(s) : "—", "Secondary", 13), 12);
-            var item = new Border { Child = row, Padding = new Thickness(12, 8, 12, 8), CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 0, 2), Cursor = Cursors.Hand };
+            var item = new Border { Child = row, Padding = new Thickness(12, 8, 12, 8), CornerRadius = new CornerRadius(10), Margin = new Thickness(0, 0, 0, 2), Cursor = Cursors.Hand };
             item.Background = System.Windows.Media.Brushes.Transparent;
             if (a.Id == _vm.Selected?.Id)
             {
@@ -81,7 +83,7 @@ internal sealed class AppListView : UserControl
 
     private UIElement Detail(AppEntry a, UninstallPlan plan)
     {
-        var p = new StackPanel();
+        var p = new StackPanel { Margin = new Thickness(0, 0, 10, 0) }; // 세로 스크롤 막대가 카드 가장자리를 덮지 않게
         string meta = $"{a.Publisher ?? "게시자 없음"}{(a.Version is { Length: > 0 } v ? " · 버전 " + v : "")} · {AppsUninstallPage.KindText(a)}{(a.EstimatedSize is { } s ? " · 약 " + Bytes(s) : "")}";
         p.Children.Add(Row(Initial(a.Name, 56, 24), V(T(a.Name, "Subtitle"), T(meta, "Secondary", 13).Also(t => t.TextWrapping = TextWrapping.Wrap).M(0, 4, 0, 0)).VCenter(), null).M(0, 0, 0, 16));
 

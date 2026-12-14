@@ -49,6 +49,19 @@ public sealed class SettingsViewModel : Observable, INavBadge
         }
     }
 
+    /// <summary>테마(바꾸면 settings.json에 바로 저장한다. 화면 적용은 창이 이 속성의 변경을 받아서 한다)</summary>
+    public ThemeChoice Theme
+    {
+        get => _settings.Theme;
+        set
+        {
+            if (_settings.Theme == value) return;
+            _settings = _settings with { Theme = value };
+            _store.Save(_settings);
+            Raise(nameof(Theme));
+        }
+    }
+
     public ReleaseInfo? Latest => _latest;
     public bool UpdateAvailable => _latest is not null && AppInfo.IsNewer(_latest.Version, Version);
     public bool IsChecking => _checking;

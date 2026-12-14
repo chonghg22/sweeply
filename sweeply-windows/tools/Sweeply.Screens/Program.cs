@@ -32,7 +32,8 @@ public static class Program
         {
             try
             {
-                if (mode == "real") await Real(theme, outDir);
+                if (mode == "v2") await V2(outDir, Arg(args, "--sizes") ?? "1280x860", Arg(args, "--scale"));
+                else if (mode == "real") await Real(theme, outDir);
                 else await Demo(theme, outDir);
             }
             catch (Exception e)
@@ -45,6 +46,61 @@ public static class Program
         };
         app.Run();
         return code;
+    }
+
+    /// <summary>
+    /// 디자인 개편 캡처: 이 PC를 읽기만 하고 스캔한 뒤 라이트(초안 A)로 모든 화면을 찍고, 창을 연 채로 다크(초안 B)로 바꿔 다시 찍는다.
+    /// 정리 · 휴지통 이동은 <see cref="NoCleanEngine"/>가 거부하고, 확인 창은 찍은 뒤 취소한다.
+    /// --sizes 1280x860,900x600 처럼 여러 창 크기(논리 픽셀)를 줄 수 있다.
+    /// </summary>
+    private static async Task V2(string dir, string sizes, string? scale)
+    {
+        var engine = new NoCleanEngine(new CoreEngine(UserLocations.Current));
+        var w = Open(engine, "home", 860);
+        w.Width = 1280;
+        var scan = w.Services.SmartScan;
+        await Until(() => scan.State is not (PageState.Idle or PageState.Scanning), TimeSpan.FromMinutes(10));
+        w.Navigate("large");
+        await Until(() => w.Services.LargeFiles.State is not (PageState.Idle or PageState.Scanning), TimeSpan.FromMinutes(10));
+        w.Navigate("apps");
+        await Until(() => !w.Services.AppRemoval.Loading && w.Services.AppRemoval.Apps.Count > 0, TimeSpan.FromMinutes(2));
+        var pages = new[] { "home", "scan", "large", "apps", "ai", "settings", "startup" };
+        foreach (var themeName in new[] { "light", "dark" })
+        {
+            Sweeply.App.Shell.Theme.SetChoice(themeName == "dark" ? ThemeChoice.Dark : ThemeChoice.Light);
+            await Task.Delay(500);
+            if (w.IsDarkLayout != (themeName == "dark")) throw new InvalidOperationException("테마를 바꿨는데 레이아웃이 그대로다");
+            foreach (var size in sizes.Split(','))
+            {
+                var wh = size.Split('x');
+                w.Width = double.Parse(wh[0]);
+                w.Height = double.Parse(wh[1]);
+                string suffix = size == "1280x860" ? "" : $"-{size}";
+                foreach (var key in pages)
+                {
+                    w.Navigate(key);
+                    if (scale is null || size == "1280x860") await Shot(w, dir, $"{key}{suffix}", themeName);
+                    // --scale 1.25 · 1.5: 그 배율의 화면에서 보일 픽셀로 창 내용을 그린다(논리 크기는 같고 픽셀만 늘어난다)
+                    if (scale is not null && size != "1280x860")
+                    {
+                        await Task.Delay(600);
+                        w.UpdateLayout();
+                        foreach (var f in scale.Split('+')) RenderScaled(w, Path.Combine(dir, $"{key}-{size}@{f}x-{themeName}.png"), double.Parse(f, System.Globalization.CultureInfo.InvariantCulture));
+                    }
+                }
+                if (size == "1280x860" && scan.CanClean)
+                {
+                    w.Navigate("scan");
+                    var request = scan.RequestCleanAsync();
+                    await Until(() => w.IsDialogOpen, TimeSpan.FromSeconds(10));
+                    await Shot(w, dir, "confirm", themeName);
+                    w.CancelDialog();
+                    if (await request) throw new InvalidOperationException("확인 창이 취소되지 않았다");
+                }
+            }
+        }
+        if (engine.Refused > 0) throw new InvalidOperationException("정리 요청이 엔진까지 갔다");
+        w.Close();
     }
 
     private static MainWindow Open(ISweeplyEngine engine, string page, double height = 1000)
@@ -193,6 +249,18 @@ public static class Program
         window.UpdateLayout();
         await Task.Delay(300);
         Capture(window, Path.Combine(dir, $"{name}-{theme}.png"));
+    }
+
+    private static void RenderScaled(Window window, string path, double factor)
+    {
+        var content = (FrameworkElement)window.Content;
+        int pw = (int)Math.Ceiling(content.ActualWidth * factor), ph = (int)Math.Ceiling(content.ActualHeight * factor);
+        var bmp = new RenderTargetBitmap(pw, ph, 96 * factor, 96 * factor, System.Windows.Media.PixelFormats.Pbgra32);
+        bmp.Render(content);
+        using var stream = File.Create(path);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bmp));
+        encoder.Save(stream);
     }
 
     private static void Capture(Window window, string path)

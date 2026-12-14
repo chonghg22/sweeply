@@ -85,13 +85,42 @@ public class UiSmokeTests
                     Assert.False(w.ShouldSwallowKey(System.Windows.Input.Key.Enter, isRepeat: true, DateTime.UtcNow)); // 창이 닫히면 평소대로
                     Assert.Empty(engine.Cleaned);
 
-                    foreach (var key in Pages.All.Select(p => p.Key))
+                    // 두 테마 모두에서 모든 페이지를 그린다. 테마를 바꾸면 사이드바 · 홈 레이아웃이 바뀐다(색만이 아니라)
+                    Assert.True(w.IsDarkLayout);
+                    foreach (var dark in new[] { true, false, true })
                     {
-                        w.Navigate(key);
+                        Theme.SetChoice(dark ? ThemeChoice.Dark : ThemeChoice.Light);
                         await Task.Delay(100);
+                        Assert.Equal(dark, w.IsDarkLayout);
+                        Assert.Equal(dark ? Sidebar.RailWidth : Sidebar.WideWidth, w.CurrentSidebar!.Width);
+                        Assert.Equal(Pages.All.Count, w.CurrentSidebar.Items.Count);
+                        foreach (var key in Pages.All.Select(p => p.Key))
+                        {
+                            w.Navigate(key);
+                            await Task.Delay(50);
+                            w.UpdateLayout();
+                            Assert.Equal(key, w.CurrentPage);
+                            Assert.True(w.CurrentSidebar.Items[key].IsChecked);
+                            // 최소 크기 ↔ 기본 크기: 좁은 레이아웃으로 바꿔 그려도 깨지지 않는다
+                            foreach (var (width, height) in new[] { (900.0, 600.0), (1280.0, 860.0) })
+                            {
+                                w.Width = width;
+                                w.Height = height;
+                                w.UpdateLayout();
+                                await Task.Delay(30);
+                            }
+                        }
+                        w.Navigate("home");
+                        await Task.Delay(50);
                         w.UpdateLayout();
-                        Assert.Equal(key, w.CurrentPage);
+                        Assert.IsType(dark ? typeof(Sweeply.App.Views.HomeDark) : typeof(Sweeply.App.Views.HomeLight), ((System.Windows.Controls.ContentControl)((System.Windows.Controls.Border)((System.Windows.Controls.Grid)((System.Windows.Controls.Grid)w.Content).Children[0]).Children[1]).Child).Content);
                     }
+                    // 설정에서 고르면 바로 적용되고 저장된다
+                    w.Services.Settings.Theme = ThemeChoice.Light;
+                    await Task.Delay(100);
+                    Assert.False(w.IsDarkLayout);
+                    Assert.Equal(ThemeChoice.Light, w.Services.SettingsStore.Load().Theme);
+                    Assert.Empty(engine.Cleaned);
                     w.Close();
                 }
                 catch (Exception e)

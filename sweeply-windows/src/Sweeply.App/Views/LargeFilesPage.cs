@@ -7,7 +7,7 @@ using static Sweeply.App.Views.Ui;
 namespace Sweeply.App.Views;
 
 /// <summary>큰 파일 찾기(초안 3-large-files): 도구 줄 + 건너뛴 곳 + 표(탐색기 '자세히' 모양) + 아래 명령 줄.</summary>
-public sealed class LargeFilesPage : UserControl
+public sealed class LargeFilesPage : UserControl, IDetachable
 {
     private readonly LargeFilesViewModel _vm;
     private PageState _rendered = (PageState)(-1);
@@ -21,6 +21,8 @@ public sealed class LargeFilesPage : UserControl
         _vm.PropertyChanged += OnChanged;
         Render();
     }
+
+    public void Detach() => _vm.PropertyChanged -= OnChanged;
 
     private void OnChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -51,7 +53,7 @@ public sealed class LargeFilesPage : UserControl
             return;
         }
 
-        var page = new StackPanel { Margin = new Thickness(36, 28, 36, 24) };
+        var page = new StackPanel().PageMargin();
         switch (_vm.State)
         {
             case PageState.Scanning:
@@ -81,7 +83,7 @@ public sealed class LargeFilesPage : UserControl
 
     private DockPanel ResultsView(Grid header)
     {
-        var page = new DockPanel { Margin = new Thickness(36, 28, 36, 20) };
+        var page = new DockPanel().PageMargin();
         DockPanel.SetDock(header, Dock.Top);
         page.Children.Add(header);
 
@@ -145,7 +147,7 @@ public sealed class LargeFilesPage : UserControl
                 T(f.SizeText, "SizeText", 13));
             void Highlight()
             {
-                if (f.IsSelected) row.Bg("SubtleFillColorSecondaryBrush");
+                if (f.IsSelected) row.Bg("Sw.AccentSoft");
                 else row.Background = System.Windows.Media.Brushes.Transparent;
             }
             Highlight();
