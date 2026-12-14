@@ -18,6 +18,13 @@ public sealed class AppServices
     private Task? _loadApps;
     private IUninstallEngine? _uninstall;
     private McpConnector? _connector;
+    private StartupViewModel? _startup;
+    private ScheduledTasksViewModel? _tasks;
+    private PcHealthViewModel? _health;
+    private CrashHistoryViewModel? _crashes;
+    private DnsViewModel? _dns;
+    private SystemInfoViewModel? _sysinfo;
+    private Task? _warmUp;
 
     public required ISweeplyEngine Engine { get; init; }
     public required IConfirmService Confirm { get; init; }
@@ -33,6 +40,29 @@ public sealed class AppServices
     {
         get => _connector ??= new McpConnector(ConnectPaths.Current, Path.Combine(AppContext.BaseDirectory, "sweeply-mcp.exe"));
         init => _connector = value;
+    }
+
+    /// <summary>PC 관리 엔진(시작 프로그램 · 예약 작업 켬/끔과 읽기 전용 점검). 시험 · 캡처 도구는 가짜를 넣는다.</summary>
+    public IPcCareEngine PcCare { get; init; } = new CorePcCare();
+
+    public StartupViewModel Startup => _startup ??= new StartupViewModel(PcCare);
+    public ScheduledTasksViewModel Tasks => _tasks ??= new ScheduledTasksViewModel(PcCare);
+    public PcHealthViewModel Health => _health ??= new PcHealthViewModel(PcCare);
+    public CrashHistoryViewModel Crashes => _crashes ??= new CrashHistoryViewModel(PcCare);
+    public DnsViewModel Dns => _dns ??= new DnsViewModel(PcCare);
+    public SystemInfoViewModel SysInfo => _sysinfo ??= new SystemInfoViewModel(PcCare);
+
+    /// <summary>홈 타일 · 게이지 카드에 쓸 값을 한 번 읽는다(모두 읽기만 한다). 하나씩 차례로 읽어 PC에 부담을 덜 준다.</summary>
+    public Task WarmUpPcCareOnce() => _warmUp ??= WarmUpAsync();
+
+    private async Task WarmUpAsync()
+    {
+        await Startup.EnsureLoaded();
+        await Health.EnsureLoaded();
+        await SysInfo.EnsureLoaded();
+        await Crashes.EnsureLoaded();
+        await Dns.EnsureLoaded();
+        await Tasks.EnsureLoaded();
     }
 
     /// <summary>시스템 드라이브 공간(홈 · 사이드바 디스크 카드)</summary>

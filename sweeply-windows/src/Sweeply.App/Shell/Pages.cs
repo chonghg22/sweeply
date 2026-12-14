@@ -52,7 +52,7 @@ public static class Pages
 {
     public static IReadOnlyList<PageInfo> All { get; } =
     [
-        new("home", "", "홈", s => HomeView.Create(s), OnShown: s => { s.StartScanOnce(); s.Home.Refresh(); }) { Rail = "홈" },
+        new("home", "", "홈", s => HomeView.Create(s), OnShown: s => { s.StartScanOnce(); s.Home.Refresh(); _ = s.WarmUpPcCareOnce(); }) { Rail = "홈" },
         new("scan", "", "스마트 스캔", s => new SmartScanPage(s.SmartScan, s.Links),
             Badge: s => s.SmartScan, OnShown: s => s.StartScanOnce())
             { Group = "정리", Rail = "스캔", Color = "#4C6EF5", Description = "안전하게 비울 것만 골라요" },
@@ -61,12 +61,18 @@ public static class Pages
             { Group = "정리", Rail = "큰 파일", Color = "#F76707", Description = "자리 차지하는 파일을 찾아요" },
         new("apps", "", "앱 제거", s => new AppsUninstallPage(s.AppRemoval), OnShown: s => s.LoadAppsOnce())
             { Group = "정리", Rail = "앱 제거", Color = "#D6336C", Description = "안 쓰는 앱을 깔끔하게 지워요" },
-        Soon("startup", "", "시작 프로그램", "관리", "시작", "#2F9E44", "부팅을 늦추는 앱을 꺼요", tile: "시작 프로그램 관리"),
-        Soon("tasks", "", "예약 작업", "관리", "예약", "#1C7ED6", "몰래 도는 작업을 살펴봐요"),
-        Soon("health", "", "PC 상태", "점검", "PC 상태", "#E03131", "디스크 건강 · 사용시간"),
-        Soon("bsod", "", "블루스크린 기록", "점검", "블루스크린", "#AE3EC9", "언제 왜 멈췄는지 알려 줘요"),
-        Soon("dns", "", "DNS·hosts 점검", "점검", "DNS", "#1098AD", "인터넷 설정이 바뀌었는지 봐요"),
-        Soon("sysinfo", "", "시스템 정보", "점검", "시스템", "#495057", "CPU · 메모리 · 그래픽카드"),
+        new("startup", "", "시작 프로그램", s => new StartupPage(s.Startup), Badge: s => s.Startup, OnShown: s => _ = s.Startup.EnsureLoaded())
+            { Group = "관리", Rail = "시작", Color = "#2F9E44", Description = "부팅을 늦추는 앱을 꺼요", TileTitle = "시작 프로그램 관리" },
+        new("tasks", "", "예약 작업", s => new TasksPage(s.Tasks), OnShown: s => _ = s.Tasks.EnsureLoaded())
+            { Group = "관리", Rail = "예약", Color = "#1C7ED6", Description = "몰래 도는 작업을 살펴봐요" },
+        new("health", "", "PC 상태", s => new HealthPage(s.Health), OnShown: s => _ = s.Health.EnsureLoaded())
+            { Group = "점검", Rail = "PC 상태", Color = "#E03131", Description = "디스크 건강 · 사용시간" },
+        new("bsod", "", "블루스크린 기록", s => new CrashPage(s.Crashes), OnShown: s => _ = s.Crashes.EnsureLoaded())
+            { Group = "점검", Rail = "블루스크린", Color = "#AE3EC9", Description = "언제 왜 멈췄는지 알려 줘요" },
+        new("dns", "", "DNS·hosts 점검", s => new DnsPage(s.Dns), OnShown: s => _ = s.Dns.EnsureLoaded())
+            { Group = "점검", Rail = "DNS", Color = "#1098AD", Description = "인터넷 설정이 바뀌었는지 봐요" },
+        new("sysinfo", "", "시스템 정보", s => new SysInfoPage(s.SysInfo), OnShown: s => _ = s.SysInfo.EnsureLoaded())
+            { Group = "점검", Rail = "시스템", Color = "#495057", Description = "CPU · 메모리 · 그래픽카드" },
         new("ai", "", "AI 연결", s => new AiConnectView(s.Connector))
             { Group = "연결", Rail = "AI", Color = "#F59F00", Description = "Claude에게 PC 관리를 맡겨요" },
         new("settings", "", "설정", s => new SettingsPage(s.Settings, s.Links), NavPlacement.Footer, Badge: s => s.Settings) { Rail = "설정", Color = "#495057" },
@@ -79,14 +85,4 @@ public static class Pages
 
     public static bool Exists(string key) => All.Any(p => p.Key == key);
 
-    /// <summary>엔진이 아직 없는 기능: 홈 타일 · 사이드바 항목만 있고 화면은 '곧 나와요'</summary>
-    private static PageInfo Soon(string key, string glyph, string title, string group, string rail, string color, string description, string? tile = null)
-    {
-        PageInfo? self = null;
-        self = new PageInfo(key, glyph, title, _ => new ComingSoonPage(self!))
-        {
-            Group = group, Rail = rail, Color = color, Description = description, TileTitle = tile, Ready = false,
-        };
-        return self;
-    }
 }

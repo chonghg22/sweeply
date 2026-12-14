@@ -36,6 +36,7 @@ public class UiSmokeTests
                 Unreadable = [@"C:\Windows\Temp"],
             },
         };
+        var pcCare = new FakePcCare();
         var thread = new Thread(() =>
         {
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -62,6 +63,7 @@ public class UiSmokeTests
                         Updates = new FakeUpdates(null),
                         Uninstall = UninstallEngine.CreateForUser(env),
                         Connector = new McpConnector(paths, Path.Combine(profile.Locations.Profile, "sweeply-mcp.exe")),
+                        PcCare = pcCare,
                     })
                     { ShowActivated = false, Left = -4000, WindowStartupLocation = WindowStartupLocation.Manual };
                     w.Show();
@@ -115,6 +117,26 @@ public class UiSmokeTests
                         w.UpdateLayout();
                         Assert.IsType(dark ? typeof(Sweeply.App.Views.HomeDark) : typeof(Sweeply.App.Views.HomeLight), ((System.Windows.Controls.ContentControl)((System.Windows.Controls.Border)((System.Windows.Controls.Grid)((System.Windows.Controls.Grid)w.Content).Children[0]).Children[1]).Child).Content);
                     }
+                    // 시작 프로그램 · 예약 작업: 바꿀 수 없는 항목의 스위치는 막혀 있고, 막힌 스위치로는 엔진에 아무 요청도 가지 않는다
+                    foreach (var key in new[] { "startup", "tasks" })
+                    {
+                        w.Navigate(key);
+                        if (key == "startup") await Until(() => w.Services.Startup.State == PageState.Results);
+                        else await Until(() => w.Services.Tasks.State == PageState.Results);
+                        await Task.Delay(300);
+                        w.UpdateLayout();
+                    }
+                    w.Navigate("startup");
+                    await Task.Delay(300);
+                    w.UpdateLayout();
+                    var switches = Find<System.Windows.Controls.CheckBox>(w).Where(c => c.Style == w.FindResource("ToggleSwitch")).ToList();
+                    string Name(DependencyObject d) => System.Windows.Automation.AutomationProperties.GetName(d);
+                    Assert.False(switches.Single(c => Name(c) == "Realtek HD Audio 끄기").IsEnabled);
+                    Assert.False(switches.Single(c => Name(c) == "Setup cleanup 끄기").IsEnabled);
+                    Assert.True(switches.Single(c => Name(c) == "Discord 끄기").IsEnabled);
+                    Assert.Empty(pcCare.StartupCalls);
+                    Assert.Empty(pcCare.TaskCalls);
+
                     // 설정에서 고르면 바로 적용되고 저장된다
                     w.Services.Settings.Theme = ThemeChoice.Light;
                     await Task.Delay(100);
@@ -135,6 +157,16 @@ public class UiSmokeTests
         thread.Start();
         Assert.True(thread.Join(TimeSpan.FromMinutes(2)), "WPF 시험이 끝나지 않음");
         if (failure is not null) throw new Xunit.Sdk.XunitException(failure.ToString());
+    }
+
+    private static IEnumerable<T> Find<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var c = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+            if (c is T t) yield return t;
+            foreach (var x in Find<T>(c)) yield return x;
+        }
     }
 
     private static async Task Until(Func<bool> condition)

@@ -62,6 +62,7 @@ public sealed class LargeFilesViewModel : Observable
     private List<LargeFileViewModel> _all = [];
     private int _threshold = 1;
     private int _sort;
+    private bool _videoOnly;
     private CleanOutcome? _outcome;
     private string? _error;
     private volatile bool _cancel;
@@ -101,9 +102,26 @@ public sealed class LargeFilesViewModel : Observable
         }
     }
 
-    /// <summary>기준 크기 이상, 정렬한 목록</summary>
+    /// <summary>동영상만 보기(확장자로만 판단 — 파일 내용은 열지 않는다). 숨은 파일은 고른 것에서도 빠진다.</summary>
+    public bool VideoOnly
+    {
+        get => _videoOnly;
+        set
+        {
+            if (Set(ref _videoOnly, value)) Refresh();
+        }
+    }
+
+    /// <summary>스캔 결과 중 동영상 파일 수(기준 크기 이상)</summary>
+    public int VideoCount => _all.Count(f => f.File.IsVideo && f.File.Size >= Thresholds[_threshold].Bytes);
+    public long VideoBytes => _all.Where(f => f.File.IsVideo && f.File.Size >= Thresholds[_threshold].Bytes).Sum(f => f.File.Size);
+
+    private bool Visible(LargeFileViewModel f) => f.File.Size >= Thresholds[_threshold].Bytes && (!_videoOnly || f.File.IsVideo);
+
+    /// <summary>기준 크기 이상(동영상만 보기면 동영상만), 정렬한 목록</summary>
     public IReadOnlyList<LargeFileViewModel> Files { get; private set; } = [];
-    public IEnumerable<LargeFileViewModel> Selected => _all.Where(f => f.IsSelected && f.File.Size >= Thresholds[_threshold].Bytes);
+    /// <summary>고른 파일 중 지금 보이는 것만(필터로 숨긴 파일은 옮기지 않는다)</summary>
+    public IEnumerable<LargeFileViewModel> Selected => _all.Where(f => f.IsSelected && Visible(f));
     public int SelectedCount => Selected.Count();
     public long SelectedBytes => Selected.Sum(f => f.File.Size);
     public bool CanMove => State == PageState.Results && SelectedCount > 0;
@@ -176,8 +194,7 @@ public sealed class LargeFilesViewModel : Observable
 
     private void Refresh()
     {
-        long min = Thresholds[_threshold].Bytes;
-        var list = _all.Where(f => f.File.Size >= min);
+        var list = _all.Where(Visible);
         list = Sorts[_sort].Sort switch
         {
             LargeFileSort.Name => list.OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase),
@@ -187,6 +204,7 @@ public sealed class LargeFilesViewModel : Observable
         Files = list.ToList();
         if (State is PageState.Results or PageState.Empty) State = Files.Count == 0 ? PageState.Empty : PageState.Results;
         Raise(nameof(Files));
+        Raise(nameof(VideoCount));
         OnSelectionChanged();
     }
 

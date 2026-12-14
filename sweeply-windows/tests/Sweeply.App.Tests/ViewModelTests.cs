@@ -422,8 +422,8 @@ public class PageRegistryTests
         // 홈 타일 10개 = 묶음에 든 기능, 레일 이름은 모두 있다
         Assert.Equal(10, Pages.All.Count(p => p.OnHome));
         Assert.All(Pages.All, p => Assert.False(string.IsNullOrEmpty(p.Rail)));
-        // 엔진이 아직 없는 기능은 '곧 나와요' 화면만
-        Assert.Equal(["startup", "tasks", "health", "bsod", "dns", "sysinfo"], Pages.All.Where(p => !p.Ready).Select(p => p.Key));
+        // PC 관리 기능도 모두 엔진에 연결됐다('곧 나와요' 화면 없음)
+        Assert.DoesNotContain(Pages.All, p => !p.Ready);
     }
 }
 
