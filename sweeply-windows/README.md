@@ -19,6 +19,7 @@ sweeply-windows/
     Safety/PathGuard.cs     핸들 기반 경로 검사
     Cleaning/Cleaner*.cs    지우기 · 휴지통 이동이 있는 유일한 곳
     Scanning/               JunkScanner · LargeFileScanner · AppInventory · FileWalker · UserLocations
+    Storage/                저장 공간 분석(읽기 전용): StorageWalker(NtQueryDirectoryFile, 링크 · 다른 볼륨 안 따라감, 하드 링크 한 번만) · StorageClassifier(위치 기준 분류) · SystemFiles(페이지 · 최대 절전 파일 크기) · StorageCache
     Uninstalling/           앱 제거: Uninstaller(공식 제거 실행) · ProcessLauncher(프로세스 실행은 여기만) · LeftoverScanner · RegistryRules(허용 목록)
     PcCare/                 PC 관리: 시작 프로그램 · 예약 작업 켬/끔(StartupSwitch · put_Enabled만) · 디스크 건강 · 시스템 정보 · 블루스크린 · 사용 시간 · DNS 점검(읽기 전용)
     Elevation/              UAC 도우미와의 약속: 파이프(관리자 · SYSTEM만) · 요청(항목 ID만) · 도우미 쪽 검증(ElevatedService)
@@ -29,8 +30,8 @@ sweeply-windows/
     Themes/Light.xaml · Dark.xaml  초안 A · B 팔레트(Sw.* 토큰 + Fluent 키 덮어쓰기). 두 파일의 키는 같아야 한다
     Services/Engine.cs      화면 → Sweeply.Core 입구(CoreEngine). Cleaner를 아는 유일한 앱 파일
     Services/PcCare.cs      PC 관리 화면 → Sweeply.Core.PcCare 입구(CorePcCare). StartupManager · ScheduledTaskManager를 아는 유일한 앱 파일
-    ViewModels/             WPF 없이 시험하는 뷰모델(스마트 스캔 · 큰 파일 · 설정 · PC 관리 6화면)
-    Views/                  코드로 짠 화면(홈 A · B, 스마트 스캔 A · B, 큰 파일 · 설정 · 확인 창, PC 관리: 시작 프로그램 · 예약 작업 · PC 상태 · 블루스크린 · DNS · 시스템 정보)
+    ViewModels/             WPF 없이 시험하는 뷰모델(스마트 스캔 · 저장 공간 분석 · 큰 파일 · 설정 · PC 관리 6화면)
+    Views/                  코드로 짠 화면(홈 A · B, 스마트 스캔 A · B, 저장 공간 분석(개요 · 폴더로 들어가기), 큰 파일 · 설정 · 확인 창, PC 관리: 시작 프로그램 · 예약 작업 · PC 상태 · 블루스크린 · DNS · 시스템 정보)
   src/Sweeply.Elevate/      다음 버전 관리자 도우미 소스(기본 솔루션과 패키지 대상에서 제외)
   src/Sweeply.Ui.Uninstall/ 앱 제거 화면(WPF UserControl + 뷰모델). 앱 본체가 참조해 탐색 항목에 넣는다
   tests/Sweeply.FakeUninstaller/ 가짜 제거 프로그램(시험 키 · 임시 폴더만 다룸)
@@ -66,6 +67,7 @@ CI: `.github/workflows/windows.yml`(windows-latest) — 빌드, 시험(심볼릭
 dotnet publish src/Sweeply.App -p:PublishProfile=win-x64     # → src/Sweeply.App/bin/publish/win-x64/Sweeply.exe
 dotnet run --project tools/Sweeply.Screens -- --mode real --theme dark --out shots   # 화면 캡처(정리하지 않음)
 dotnet run --project tools/Sweeply.Screens -- --mode v2 --theme light --sizes 1280x860,900x600 --out shots   # 라이트 · 다크 전 화면(창을 연 채 테마 전환)
+dotnet run --project tools/Sweeply.Screens -- --mode storage --out shots   # 저장 공간 분석(이 PC의 C: 읽기 전용 분석) 라이트 · 다크 + storage-summary.txt
 dotnet run --project tools/Sweeply.Screens -- --mode v3 --theme light --out shots   # 홈 + PC 관리 6화면 + 큰 파일(동영상) 라이트 · 다크(켬/끔 · 되돌리기 거부)
 ```
 
@@ -80,6 +82,7 @@ sweeply-scan junk  [--json]
 sweeply-scan large [--json] [--min-mb 100] [--root <프로필 안 폴더>] [--limit 50]
 sweeply-scan apps  [--json] [--no-msix]
 sweeply-scan leftovers --app <앱 이름 또는 ID> [--json]   # 남은 흔적 찾기만(설치된 앱이면 "아직 설치됨" 미리보기)
+sweeply-scan storage [--json] [--drive C] [--no-junk] [--time-limit 초] [--save-cache] [--normal-priority]   # 저장 공간 분석
 sweeply-scan large --video [--json]                    # 큰 파일 중 동영상 확장자만
 sweeply-scan startup|tasks|health|sysinfo|bsod|uptime|dns [--json]   # PC 관리(읽기만). tasks --all, uptime --days 30
 ```
@@ -264,3 +267,14 @@ sweeply-mcp --version
 4. 설치 스크립트가 `sweeply-mcp.exe`를 `Sweeply.exe` 옆에 둔다.
 
 화면 확인: `tests/Sweeply.UiShots`(솔루션 밖)를 빌드해 `Sweeply.UiShots.exe --screen ai|confirm --theme light|dark --out x.png`. AI 연결 화면은 임시 폴더의 가짜 사용자 폴더를 쓰고, 확인 창은 찍은 뒤 '취소'를 눌러 닫는다.
+
+## 저장 공간 분석 (읽기 전용)
+
+드라이브(Windows 드라이브) 사용량을 겹치지 않는 분류로 나눈다: 설치된 앱·게임 / 개발 도구 / 시스템·Windows / 앱 데이터 / 내 파일·기타 / 정리 가능(스마트 스캔이 고른 안전 항목) / 알 수 없음·시스템 예약. 분류 합계는 사용량(전체 − 여유)과 같다.
+
+- 폴더 목록은 `NtQueryDirectoryFile`(파일 ID 포함)로 읽고 파일은 열지 않는다. 크기는 디렉터리 항목의 '디스크에서 차지하는 크기'(클라우드 전용 파일은 0).
+- 정션 · 심볼릭 링크 · 마운트 지점(다른 볼륨)은 들어가지 않는다(`FILE_FLAG_OPEN_REPARSE_POINT`로 열어 바뀌어도 따라가지 않음). 하드 링크는 파일 ID로 한 번만 센다.
+- 접근 거부 폴더는 건너뛰고 개수 · 표본만 남긴다(크기는 '알 수 없음'). `Program Files\WindowsApps`처럼 목록은 못 읽어도 스토어 패키지 폴더는 읽히면 따로 걸어 붙인다.
+- 드라이브 바로 아래 폴더는 크기와 상관없이 모두 잰다. `pagefile.sys` · `hiberfil.sys` · `swapfile.sys`는 디렉터리 항목 크기(관리자 불필요), 없으면 WMI · 레지스트리 설정으로 추정해 따로 보여 준다. `$MFT`는 센 항목 수 × 1 KB로 추정, 복원 지점은 관리자 없이 못 읽어 '크기 모름'.
+- 백그라운드 I/O 우선순위로 걷고(SSD 4스레드, HDD 1스레드), 멈추면 부분 결과. 결과는 `%LOCALAPPDATA%\Sweeply\storage\C.json`(폴더 이름과 크기만)에 캐시하고, 하루가 지났거나 여유 공간이 2 GB 넘게 바뀌면 다시 분석을 권하기만 한다.
+- 화면에는 지우기 단추가 없다. 앱 · 게임은 앱 제거로, 정리 가능은 스마트 스캔으로, 내 파일은 큰 파일 찾기로 넘긴다.

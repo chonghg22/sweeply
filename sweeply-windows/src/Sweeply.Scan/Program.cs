@@ -15,6 +15,7 @@ namespace Sweeply.Scan;
 /// sweeply-scan apps  [--json] [--no-msix]
 /// sweeply-scan leftovers --app <앱 이름 또는 ID> [--json]
 /// sweeply-scan startup|tasks|health|sysinfo|bsod|uptime|dns [--json]
+/// sweeply-scan storage [--json] [--drive C] [--no-junk] [--time-limit 초] [--save-cache]
 /// </code>
 /// </summary>
 public static class Program
@@ -29,6 +30,12 @@ public static class Program
           sweeply-scan apps  [--json] [--no-msix]
           sweeply-scan leftovers --app <앱 이름 또는 ID> [--json]
               앱의 남은 흔적을 찾기만 한다. 설치된 앱이면 "아직 설치됨"과 함께 지금 그 앱이 쓰는 곳을 보여 준다.
+          sweeply-scan storage [--json] [--drive C] [--no-junk] [--time-limit 초] [--save-cache] [--normal-priority]
+              저장 공간 분석: 드라이브 사용량을 분류(앱 · 개발 도구 · 시스템 · 앱 데이터 · 내 파일 · 정리 가능 · 알 수 없음).
+              정션 · 링크 · 다른 볼륨은 따라가지 않고, 읽지 못한 폴더는 '알 수 없음'에 들어간다.
+              --no-junk: 스마트 스캔(정리 가능)을 같이 돌리지 않음 · --time-limit: 그 시간이 지나면 부분 결과
+              --normal-priority: 백그라운드 I/O 우선순위를 쓰지 않음(더 빠르지만 다른 작업과 디스크를 다툼)
+              --save-cache: 앱이 먼저 보여 줄 캐시(%LOCALAPPDATA%\Sweeply\storage)에 저장
 
         PC 관리(읽기만 — 켜기 · 끄기는 앱에서):
           sweeply-scan startup [--json]        시작 프로그램(Run · RunOnce · 시작 폴더, 켬/끔 상태)
@@ -169,6 +176,29 @@ public static class Program
                 else PcCareText.Dns(result, stdout);
                 return 0;
             }
+            case "storage":
+            {
+                string root = opts.Drive is { } d ? char.ToUpperInvariant(d[0]) + @":\" : Sweeply.Core.Storage.StorageAnalyzer.SystemRoot;
+                if (opts.Drive is { } dd && !(dd.Length is 1 or 2 && char.IsAsciiLetter(dd[0]) && (dd.Length == 1 || dd[1] == ':')))
+                {
+                    stderr.WriteLine("오류: --drive는 드라이브 문자(예: C)");
+                    return 2;
+                }
+                var walkOptions = new Sweeply.Core.Storage.StorageWalker.Options
+                {
+                    TimeLimit = opts.TimeLimit > 0 ? TimeSpan.FromSeconds(opts.TimeLimit) : null,
+                    LowPriority = !opts.NormalPriority,
+                    RescuePaths = Sweeply.Core.Storage.StorageAnalyzer.PackageFolders(),
+                };
+                var scan = Sweeply.Core.Storage.StorageAnalyzer.Walk(root, walkOptions);
+                if (opts.SaveCache) new Sweeply.Core.Storage.StorageCache().Save(scan);
+                var junk = opts.NoJunk ? null : new JunkScanner(loc).Scan();
+                var apps = AppInventory.Scan(includeMsix: false).Apps;
+                var report = Sweeply.Core.Storage.StorageAnalyzer.Classify(scan, apps, junk);
+                if (opts.Json) stdout.WriteLine(JsonSerializer.Serialize(report, ScanJson.Relaxed.StorageReport));
+                else WriteStorage(report, stdout);
+                return 0;
+            }
             default:
                 stderr.WriteLine($"오류: 모르는 명령 '{args[0]}'");
                 stderr.WriteLine(Usage);
@@ -177,12 +207,13 @@ public static class Program
     }
 
     internal sealed record Options(bool Json, long MinMb, string? Root, int Limit, bool NoMsix, string? Error, string? App = null,
-        bool Video = false, bool All = false, int Days = 30)
+        bool Video = false, bool All = false, int Days = 30, string? Drive = null, bool NoJunk = false, int TimeLimit = 0, bool SaveCache = false, bool NormalPriority = false)
     {
         public static Options Parse(IEnumerable<string> args)
         {
-            bool json = false, noMsix = false, video = false, all = false;
-            int days = 30;
+            bool json = false, noMsix = false, video = false, all = false, noJunk = false, saveCache = false, normalPriority = false;
+            int days = 30, timeLimit = 0;
+            string? drive = null;
             long minMb = 100;
             int limit = 50;
             string? root = null, app = null;
@@ -195,6 +226,11 @@ public static class Program
                     case "--no-msix": noMsix = true; break;
                     case "--video": video = true; break;
                     case "--all": all = true; break;
+                    case "--no-junk": noJunk = true; break;
+                    case "--save-cache": saveCache = true; break;
+                    case "--normal-priority": normalPriority = true; break;
+                    case "--drive" when i + 1 < list.Count: drive = list[++i]; break;
+                    case "--time-limit" when i + 1 < list.Count && int.TryParse(list[i + 1], out var tl) && tl is > 0 and <= 86400: timeLimit = tl; i++; break;
                     case "--days" when i + 1 < list.Count && int.TryParse(list[i + 1], out var d) && d is > 0 and <= 365: days = d; i++; break;
                     case "--min-mb" when i + 1 < list.Count && long.TryParse(list[i + 1], out var m) && m > 0: minMb = m; i++; break;
                     case "--limit" when i + 1 < list.Count && int.TryParse(list[i + 1], out var l) && l >= 0: limit = l; i++; break;
@@ -203,7 +239,7 @@ public static class Program
                     default: return new(json, minMb, root, limit, noMsix, $"모르는 옵션 또는 값이 없음: {list[i]}");
                 }
             }
-            return new(json, minMb, root, limit, noMsix, null, app, video, all, days);
+            return new(json, minMb, root, limit, noMsix, null, app, video, all, days, drive, noJunk, timeLimit, saveCache, normalPriority);
         }
     }
 
@@ -250,6 +286,28 @@ public static class Program
         }
         o.WriteLine();
         o.WriteLine($"{r.Items.Count}개 · 기본 선택 {r.DefaultSelection.Count}개");
+    }
+
+    private static void WriteStorage(Sweeply.Core.Storage.StorageReport r, TextWriter o)
+    {
+        string S(long b) => Sweeply.Core.Storage.StorageText.Size(b);
+        o.WriteLine($"저장 공간 분석 {r.Root} · {r.ScannedAt:yyyy-MM-dd HH:mm} · {r.Elapsed.TotalSeconds:0.0}초{(r.IsPartial ? " · 부분 결과" : "")} (읽기 전용)");
+        o.WriteLine($"사용 {S(r.UsedBytes)} / 전체 {S(r.TotalBytes)} · 남은 공간 {S(r.FreeBytes)} · 잰 폴더 합계 {S(r.MeasuredBytes)} · 파일 {r.FileCount:N0}개 · 폴더 {r.DirectoryCount:N0}개");
+        o.WriteLine();
+        foreach (var c in r.Categories)
+        {
+            o.WriteLine($"{c.Title,-16} {S(c.Bytes),10}  {c.Summary}");
+            foreach (var g in c.Groups)
+                o.WriteLine($"    {S(g.Bytes),10}  {g.Name}{(g.IsEstimate ? " (추정)" : "")}{(g.Note is null ? "" : "  — " + g.Note)}");
+        }
+        o.WriteLine();
+        o.WriteLine("여유가 적은 이유:");
+        foreach (var c in r.Causes) o.WriteLine($"  · {c.Title} — {c.Detail}");
+        o.WriteLine();
+        o.WriteLine("드라이브 바로 아래 폴더:");
+        foreach (var f in r.RootFolders) o.WriteLine($"  {S(f.Bytes),10}  {f.Name}{(f.Denied ? " (읽지 못함)" : f.DeniedInside > 0 ? $" (안에서 읽지 못한 폴더 {f.DeniedInside:N0}개)" : "")}");
+        o.WriteLine($"읽지 못한 폴더 {r.UnreadableCount:N0}개 · 따라가지 않은 링크 {r.LinkCount:N0}개 · 하드 링크로 한 번만 센 크기 {S(r.HardLinkDuplicateBytes)}");
+        foreach (var n in r.Notes) o.WriteLine($"참고: {n}");
     }
 
     private static void WriteApps(AppInventoryResult r, TextWriter o)
@@ -312,6 +370,7 @@ public sealed record JunkReport
 [JsonSerializable(typeof(CrashHistory))]
 [JsonSerializable(typeof(UsageHistory))]
 [JsonSerializable(typeof(DnsReport))]
+[JsonSerializable(typeof(Sweeply.Core.Storage.StorageReport))]
 internal sealed partial class ScanJson : JsonSerializerContext
 {
     /// <summary>한글을 이스케이프하지 않는 출력용</summary>

@@ -64,6 +64,7 @@ public class UiSmokeTests
                         Uninstall = UninstallEngine.CreateForUser(env),
                         Connector = new McpConnector(paths, Path.Combine(profile.Locations.Profile, "sweeply-mcp.exe")),
                         PcCare = pcCare,
+                        StorageEngine = new FakeStorageEngine(),
                     })
                     { ShowActivated = false, Left = -4000, WindowStartupLocation = WindowStartupLocation.Manual };
                     w.Show();

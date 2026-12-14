@@ -25,6 +25,7 @@ public sealed class AppServices
     private DnsViewModel? _dns;
     private SystemInfoViewModel? _sysinfo;
     private Task? _warmUp;
+    private StorageViewModel? _storage;
 
     public required ISweeplyEngine Engine { get; init; }
     public required IConfirmService Confirm { get; init; }
@@ -63,6 +64,37 @@ public sealed class AppServices
         await Crashes.EnsureLoaded();
         await Dns.EnsureLoaded();
         await Tasks.EnsureLoaded();
+    }
+
+    /// <summary>저장 공간 분석 엔진(읽기 전용). 시험 · 캡처 도구는 가짜를 넣는다.</summary>
+    public IStorageEngine StorageEngine { get; init; } = new CoreStorageEngine();
+
+    /// <summary>저장 공간 분석(읽기만 한다). 정리 가능은 스마트 스캔 결과를 쓰고, 지우기는 다른 기능으로 넘긴다.</summary>
+    public StorageViewModel Storage => _storage ??= new StorageViewModel(StorageEngine, SmartScan)
+    {
+        Navigate = key => Navigate(key),
+        ShowApp = ShowAppInUninstall,
+        CopyText = text =>
+        {
+            try { System.Windows.Clipboard.SetText(text); }
+            catch (System.Runtime.InteropServices.ExternalException) { }
+        },
+    };
+
+    /// <summary>앱 제거 화면을 열어 그 앱을 찾아 고른다(제거는 앱 제거 화면의 확인을 거친다)</summary>
+    private void ShowAppInUninstall(string name)
+    {
+        var vm = AppRemoval;
+        vm.SetSearch(name);
+        void Pick()
+        {
+            var app = vm.Apps.FirstOrDefault(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (app is not null) vm.Select(app);
+        }
+        if (vm.Apps.Count > 0) Pick();
+        else _ = (_loadApps ??= vm.RefreshAsync()).ContinueWith(_ => System.Windows.Application.Current?.Dispatcher.BeginInvoke(Pick),
+            TaskScheduler.Default);
+        Navigate("apps");
     }
 
     /// <summary>시스템 드라이브 공간(홈 · 사이드바 디스크 카드)</summary>

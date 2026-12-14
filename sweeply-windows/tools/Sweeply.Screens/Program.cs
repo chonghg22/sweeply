@@ -32,7 +32,8 @@ public static class Program
         {
             try
             {
-                if (mode == "v3") await V3(outDir);
+                if (mode == "storage") await StorageShots(outDir);
+                else if (mode == "v3") await V3(outDir);
                 else if (mode == "v2") await V2(outDir, Arg(args, "--sizes") ?? "1280x860", Arg(args, "--scale"));
                 else if (mode == "real") await Real(theme, outDir);
                 else await Demo(theme, outDir);
@@ -163,6 +164,77 @@ public static class Program
             await Shot(demo, dir, "large-video-demo", themeName);
         }
         demo.Close();
+    }
+
+    /// <summary>
+    /// 저장 공간 분석 캡처: 이 PC의 C:를 읽기만 하고 분석(스마트 스캔 결과로 '정리 가능'까지)한 뒤 라이트 · 다크로 개요 · 분석 중 · 폴더로 들어가기를 찍는다.
+    /// 정리는 <see cref="NoCleanEngine"/>가 거부한다. 분석 결과 요약(소요 시간 포함)은 storage-summary.txt에.
+    /// </summary>
+    private static async Task StorageShots(string dir)
+    {
+        var engine = new NoCleanEngine(new CoreEngine(UserLocations.Current));
+        var w = Open(engine, "home", 860);
+        w.Width = 1280;
+        var s = w.Services;
+        await Until(() => s.SmartScan.State is not (PageState.Idle or PageState.Scanning), TimeSpan.FromMinutes(10));
+        var vm = s.Storage;
+        Sweeply.App.Shell.Theme.SetChoice(ThemeChoice.Light);
+        await Task.Delay(300);
+        w.Navigate("storage");
+        await Until(() => vm.State == PageState.Scanning || vm.State == PageState.Results, TimeSpan.FromMinutes(1));
+        if (vm.State == PageState.Results) _ = vm.AnalyzeAsync(); // 캐시가 있으면 새로 잰다(소요 시간을 남기려고)
+        await Until(() => vm.State == PageState.Scanning, TimeSpan.FromSeconds(30));
+        await Task.Delay(5000);
+        await Shot(w, dir, "storage-scanning", "light");
+        await Until(() => vm.State != PageState.Scanning, TimeSpan.FromMinutes(30));
+        await Until(() => vm.Report?.HasCleanable == true, TimeSpan.FromMinutes(2));
+        var r = vm.Report ?? throw new InvalidOperationException(vm.Error ?? "결과 없음");
+        File.WriteAllText(Path.Combine(dir, "storage-summary.txt"), StorageSummary(r));
+
+        string profile = UserLocations.Current.Profile;
+        foreach (var themeName in new[] { "light", "dark" })
+        {
+            Sweeply.App.Shell.Theme.SetChoice(themeName == "dark" ? ThemeChoice.Dark : ThemeChoice.Light);
+            await Task.Delay(500);
+            vm.BackToCategories();
+            vm.Expanded = r.Categories[0].Id;
+            w.Navigate("home");
+            w.Navigate("storage");
+            await Shot(w, dir, "storage", themeName);
+            vm.Expanded = Sweeply.Core.Storage.StorageCategory.unknown;
+            await Shot(w, dir, "storage-unknown", themeName);
+            // 폴더로 들어가기: 사용자 폴더, 가장 큰 하위 폴더를 고름(.android가 있으면 그것)
+            vm.Drill(profile);
+            var pick = vm.Rows.FirstOrDefault(x => x.Name == ".android") ?? vm.Rows.FirstOrDefault(x => !x.IsRest);
+            if (pick is not null) vm.Select(pick);
+            await Shot(w, dir, "storage-drill", themeName);
+            vm.Drill();
+            await Shot(w, dir, "storage-drill-root", themeName);
+        }
+        vm.BackToCategories();
+        if (engine.Refused > 0) throw new InvalidOperationException("정리 요청이 엔진까지 갔다");
+        w.Close();
+    }
+
+    private static string StorageSummary(Sweeply.Core.Storage.StorageReport r)
+    {
+        var o = new StringWriter();
+        string S(long b) => Sizes.Format(b);
+        o.WriteLine($"저장 공간 분석 {r.Root} · {r.ScannedAt:yyyy-MM-dd HH:mm} · 소요 {r.Elapsed.TotalSeconds:0.0}초 · 스레드 {r.Threads} · {(r.Hdd == true ? "HDD" : r.Hdd == false ? "SSD" : "디스크 종류 모름")}{(r.IsPartial ? " · 부분 결과" : "")}");
+        o.WriteLine($"사용 {S(r.UsedBytes)} / 전체 {S(r.TotalBytes)} · 남은 공간 {S(r.FreeBytes)} · 잰 폴더 합계 {S(r.MeasuredBytes)} · 파일 {r.FileCount:N0} · 폴더 {r.DirectoryCount:N0}");
+        o.WriteLine($"분류 합계 {S(r.Categories.Sum(c => c.Bytes))} (= 사용량)");
+        foreach (var c in r.Categories)
+        {
+            o.WriteLine($"{c.Title}: {S(c.Bytes)} — {c.Summary}");
+            foreach (var g in c.Groups) o.WriteLine($"    {S(g.Bytes),10}  {g.Name}{(g.IsEstimate ? " (추정)" : "")}{(g.Note is null ? "" : " — " + g.Note)}");
+        }
+        o.WriteLine("여유가 적은 이유:");
+        foreach (var c in r.Causes) o.WriteLine($"  · {c.Title} — {c.Detail}");
+        o.WriteLine("드라이브 바로 아래 폴더:");
+        foreach (var f in r.RootFolders) o.WriteLine($"  {S(f.Bytes),10}  {f.Name}{(f.Denied ? " (읽지 못함)" : f.DeniedInside > 0 ? $" (안에서 읽지 못한 폴더 {f.DeniedInside})" : "")}");
+        o.WriteLine($"읽지 못한 폴더 {r.UnreadableCount:N0}개 · 따라가지 않은 링크 {r.LinkCount:N0}개 · 하드 링크 한 번만 센 크기 {S(r.HardLinkDuplicateBytes)}");
+        foreach (var n in r.Notes) o.WriteLine("참고: " + n);
+        return o.ToString();
     }
 
     private static MainWindow Open(ISweeplyEngine engine, string page, double height = 1000, IPcCareEngine? pcCare = null)
