@@ -65,6 +65,9 @@ public sealed record LeftoverItem
     public int ValueCount { get; init; }
 
     [JsonIgnore] public bool IsRegistry => Kind == LeftoverKind.registryKey;
+    /// <summary><paramref name="other"/>가 이 폴더 · 키 안에 있는지(자기 자신은 아님). 이 항목을 정리하면 함께 사라진다.</summary>
+    public bool Holds(LeftoverItem other) => other.IsRegistry == IsRegistry && other.Location.Length > Location.Length
+        && other.Location.StartsWith(Location.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
     /// <summary>정확히 일치 · 경고 없음 · 관리자 불필요일 때만 기본 선택</summary>
     /// <summary>
     /// 고를 수 없는 이유(있으면 정리하지 않는다). 예: 이 앱의 서비스 · 드라이버가 아직 등록돼 있어 폴더를 지우면 부팅 · 실행 오류가 날 수 있다.
@@ -106,7 +109,27 @@ public sealed record LeftoverScanResult
     [JsonIgnore] public bool CanClean => Verdict == RemovalVerdict.removed || CleanableAsBroken;
 
     public LeftoverItem? Item(string id) => Items.FirstOrDefault(i => i.Id == id);
-    public IReadOnlySet<string> DefaultSelection => Items.Where(i => i.SelectedByDefault).Select(i => i.Id).ToHashSet();
+    /// <summary>기본 선택. 기본으로 고르지 않는 항목을 품은 폴더 · 키는 통째로 옮기면 그것까지 사라지므로 뺀다.</summary>
+    public IReadOnlySet<string> DefaultSelection => Items
+        .Where(i => i.SelectedByDefault && !Items.Any(o => !o.SelectedByDefault && i.Holds(o))).Select(i => i.Id).ToHashSet();
+}
+
+/// <summary>
+/// 고른 흔적의 용량. <see cref="Cleaner.CleanLeftovers"/>처럼 위 폴더를 먼저 옮기고 그 안의 항목은 함께 간 것으로 보므로,
+/// 고른 폴더 안에 든 항목은 다시 더하지 않는다. 고를 수 없는(막힌) 상위 폴더는 넘기지 않아야 한다 — 그 안의 항목은 따로 센다.
+/// </summary>
+public static class LeftoverSizes
+{
+    /// <summary>실제로 따로 옮겨지는 파일 · 폴더(고른 다른 폴더 안에 든 것과 레지스트리는 뺌)</summary>
+    public static IReadOnlyList<LeftoverItem> Outermost(IEnumerable<LeftoverItem> selected)
+    {
+        var roots = new List<LeftoverItem>();
+        foreach (var item in selected.Where(i => !i.IsRegistry && i.Blocked is null).OrderBy(i => i.Location.Length))
+            if (!roots.Any(r => PathSyntax.IsSameOrUnder(item.Location, r.Location))) roots.Add(item);
+        return roots;
+    }
+
+    public static long Total(IEnumerable<LeftoverItem> selected) => Outermost(selected).Sum(i => i.Size);
 }
 
 /// <summary>남은 흔적 정리 결과(항목마다)</summary>

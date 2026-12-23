@@ -15,7 +15,9 @@ internal sealed class AppListView : UserControl
 {
     internal const string ShieldGlyph = "";
     private readonly UninstallViewModel _vm;
-    private readonly StackPanel _list = new();
+    private readonly AppRowList _list = new();
+    /// <summary>지금 그려 둔 줄들의 내용. 같으면 줄을 다시 만들지 않고 고른 표시만 바꾼다(키보드 초점 · 화면 읽기 위치 유지).</summary>
+    private string? _drawn;
     private readonly ContentControl _detail = new();
     private readonly ComboBox _filter;
     private readonly TextBlock _subtitle;
@@ -133,10 +135,22 @@ internal sealed class AppListView : UserControl
         _subtitle.Text = _vm.Loading ? "설치된 앱을 읽는 중…" : _vm.LoadError is { } err ? "앱 목록을 읽지 못했어요: " + err
             : "공식 제거 프로그램으로 지운 뒤, 남은 설정 · 캐시 · 바로가기 · 레지스트리까지 찾아 정리해요";
 
+        UpdateList();
+        _detail.Content = _vm.Selected is { } sel && _vm.Plan is { } plan ? Detail(sel, plan) : null;
+    }
+
+    private void UpdateList()
+    {
+        var apps = _vm.VisibleApps.ToList();
+        string drawn = string.Join('\n', apps.Select(a => $"{a}|{_vm.SizeOf(a)}").Prepend($"{_vm.SortKey}|{_vm.Search.Length > 0}|{_vm.Loading}"));
+        if (drawn == _drawn) { _list.ShowSelected(_vm.Selected?.Id); return; }
+        _drawn = drawn;
+        // 줄을 새로 만들면 초점이 있던 줄도 사라지므로 기억했다가 돌려준다
+        var focused = _list.Rows.FirstOrDefault(r => r.IsKeyboardFocused)?.Id;
         _list.Children.Clear();
         long max = Math.Max(1, _vm.MaxVisibleSize);
         bool dividerShown = false;
-        foreach (var a in _vm.VisibleApps)
+        foreach (var a in apps)
         {
             if (!dividerShown && _vm.SortKey != AppSortKey.Name && !_vm.HasSortValue(a))
             {
@@ -148,10 +162,11 @@ internal sealed class AppListView : UserControl
         }
         if (_list.Children.Count == 0 && !_vm.Loading)
             _list.Children.Add(T(_vm.Search.Length > 0 ? "검색에 맞는 앱이 없어요" : "앱이 없어요", "Secondary").M(12, 8, 0, 0));
-        _detail.Content = _vm.Selected is { } sel && _vm.Plan is { } plan ? Detail(sel, plan) : null;
+        _list.ShowSelected(_vm.Selected?.Id);
+        if (focused is not null) (_list.Rows.FirstOrDefault(r => r.Id == focused) ?? _list.Rows.FirstOrDefault(r => r.IsSelected))?.Focus();
     }
 
-    private Border Item(AppEntry a, long max)
+    private AppRow Item(AppEntry a, long max)
     {
         var name = H(T(a.Name, "BodyStrong").Also(t => { t.MaxWidth = 200; t.TextTrimming = TextTrimming.CharacterEllipsis; }));
         if (a.IsMachineWide) name.Children.Add(Glyph(ShieldGlyph, 11, "TextFillColorSecondaryBrush").M(6, 1, 0, 0).Also(g =>
@@ -175,16 +190,8 @@ internal sealed class AppListView : UserControl
         else right = T("—", "Secondary", 13).Also(t => { t.MinWidth = 76; t.TextAlignment = TextAlignment.Right; });
 
         var row = Row(Initial(a.Name, 32, 14), V(name, sub).VCenter(), right, 12);
-        var item = new Border { Child = row, Padding = new Thickness(12, 8, 12, 8), CornerRadius = new CornerRadius(10), Margin = new Thickness(0, 0, 0, 2), Cursor = Cursors.Hand };
-        item.Background = System.Windows.Media.Brushes.Transparent;
-        if (a.Id == _vm.Selected?.Id)
-        {
-            item.Bg("SubtleFillColorSecondaryBrush");
-            item.Loaded += (_, _) => item.BringIntoView();
-        }
+        var item = new AppRow(a.Id, () => _vm.Select(a)) { Child = row, Padding = new Thickness(12, 8, 12, 8), CornerRadius = new CornerRadius(10), Margin = new Thickness(0, 0, 0, 2), Cursor = Cursors.Hand };
         if (a.UninstallKind == UninstallKind.none) item.Opacity = 0.55;
-        var captured = a;
-        item.MouseLeftButtonUp += (_, _) => _vm.Select(captured);
         System.Windows.Automation.AutomationProperties.SetName(item, a.Name);
         return item;
     }
@@ -284,7 +291,7 @@ internal sealed class AppListView : UserControl
         var head = Row(tile, V(T("컴퓨터 전체에 설치된 앱이라 관리자 확인이 필요해요", "BodyStrong"),
             T("이 PC의 모든 사용자에게서 지워져요", "Secondary", 13).M(0, 2, 0, 0)).VCenter(), null, 12).M(0, 0, 0, 12);
         var body = V(head,
-            Numbered(1, "Windows 확인 창(UAC)이 떠요 — “이 앱이 디바이스를 변경할 수 있도록 허용하시겠어요?” 프로그램 이름이 Sweeply 관리자 도우미인지 보고 예를 누르세요."),
+            Numbered(1, "Windows 확인 창(UAC)이 떠요. " + UacGuide.HowToCheck),
             Numbered(2, plan.Kind == UninstallKind.msiexec
                 ? "Windows Installer가 이 앱을 제거해요(msiexec /x 제품 코드). Sweeply는 앱 파일을 직접 지우지 않아요."
                 : $"{a.Publisher ?? "앱"}이(가) 넣어 둔 공식 제거 프로그램이 열려요. Sweeply는 그 프로그램만 실행하고, 앱 파일을 직접 지우지 않아요."),

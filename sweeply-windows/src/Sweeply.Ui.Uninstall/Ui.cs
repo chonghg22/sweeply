@@ -132,6 +132,8 @@ internal static class Ui
             g.SetBinding(TextBlock.ForegroundProperty, new Binding("Foreground") { RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(Button), 1) });
         }
         var b = new Button { Content = content, IsEnabled = enabled };
+        // 아이콘 + 글자 단추는 내용이 패널이라 자동화 이름이 비므로 글자를 이름으로 준다
+        if (glyph is not null) System.Windows.Automation.AutomationProperties.SetName(b, text);
         if (accent && AppStyle("AccentButtonStyle") is { } st) b.Style = st;
         if (click is not null) b.Click += (_, _) => click();
         return b;

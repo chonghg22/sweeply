@@ -103,6 +103,7 @@ internal static class Ui
             g.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1) });
         }
         var b = new Button { Content = content, IsEnabled = enabled };
+        if (glyph is not null) System.Windows.Automation.AutomationProperties.SetName(b, text); // 내용이 패널이면 자동화 이름이 빈다
         if (accent) b.Style = S("AccentButtonStyle");
         return b;
     }

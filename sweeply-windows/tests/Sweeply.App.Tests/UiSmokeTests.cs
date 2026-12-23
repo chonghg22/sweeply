@@ -1,5 +1,7 @@
 using System.Text.RegularExpressions;
 using System.Windows;
+using System.Windows.Automation.Peers;
+using System.Windows.Controls;
 using Sweeply.App.Services;
 using Sweeply.App.Shell;
 using Sweeply.App.ViewModels;
@@ -104,6 +106,7 @@ public class UiSmokeTests
                             w.UpdateLayout();
                             Assert.Equal(key, w.CurrentPage);
                             Assert.True(w.CurrentSidebar.Items[key].IsChecked);
+                            AssertButtonsNamed(w, key);
                             // 최소 크기 ↔ 기본 크기: 좁은 레이아웃으로 바꿔 그려도 깨지지 않는다
                             foreach (var (width, height) in new[] { (900.0, 600.0), (1280.0, 860.0) })
                             {
@@ -145,6 +148,7 @@ public class UiSmokeTests
                     Assert.Equal(ThemeChoice.Light, w.Services.SettingsStore.Load().Theme);
                     Assert.Empty(engine.Cleaned);
                     w.Close();
+                    await AppListWorksWithKeyboardAndAutomation();
                 }
                 catch (Exception e)
                 {
@@ -158,6 +162,85 @@ public class UiSmokeTests
         thread.Start();
         Assert.True(thread.Join(TimeSpan.FromMinutes(2)), "WPF 시험이 끝나지 않음");
         if (failure is not null) throw new Xunit.Sdk.XunitException(failure.ToString());
+    }
+
+    /// <summary>화면의 모든 단추는 화면 읽기 프로그램이 읽을 이름이 있어야 한다</summary>
+    private static void AssertButtonsNamed(DependencyObject root, string page)
+    {
+        foreach (var b in Find<Button>(root).Where(b => b.IsVisible && b.TemplatedParent is null))
+            Assert.False(string.IsNullOrWhiteSpace(UIElementAutomationPeer.CreatePeerForElement(b).GetName()), $"{page}: 이름 없는 단추({b.Content})");
+    }
+
+    private sealed class ListEngine : IUninstallEngine
+    {
+        private static AppEntry App(string name, long size) => new()
+            { Id = name, Name = name, Source = AppSource.win32User, UninstallKind = UninstallKind.executable, EstimatedSize = size };
+        public List<AppEntry> Apps { get; } = [App("Alpha", 3000), App("Beta", 2000), App("Gamma", 1000)];
+        public Task<AppInventoryResult> ListAppsAsync() => Task.FromResult(new AppInventoryResult { ScannedAt = DateTimeOffset.Now, Apps = [.. Apps] });
+        public UninstallPlan Plan(AppEntry a) => new() { App = a, Kind = a.UninstallKind, DisplayCommand = "x", Executable = "x" };
+        public Task<UninstallResult> RunAsync(UninstallPlan plan, Action<LaunchedProcess>? started, CancellationToken stop) => throw new NotSupportedException();
+        public RemovalVerdict Check(AppEntry a) => RemovalVerdict.stillInstalled;
+        public Task<LeftoverScanResult> ScanAsync(AppEntry a) => throw new NotSupportedException();
+        public Task<LeftoverCleanReport> CleanUserAsync(LeftoverScanResult scan, IReadOnlySet<string> ids) => throw new NotSupportedException();
+        public void OpenRecycleBin() { }
+        public void OpenFolder(string path) { }
+    }
+
+    /// <summary>앱 제거 목록: 화살표 · Home · End로 고르고, 자동화에는 목록 항목으로 보이고, 목록을 다시 그려도 하나만 골라져 있다.</summary>
+    private static async Task AppListWorksWithKeyboardAndAutomation()
+    {
+        var engine = new ListEngine();
+        var vm = new UninstallViewModel(engine);
+        await vm.RefreshAsync();
+        var w = new Window { Content = new AppsUninstallPage(vm), Width = 1000, Height = 700, ShowActivated = false, Left = -4000, WindowStartupLocation = WindowStartupLocation.Manual };
+        w.Show();
+        await Task.Delay(100);
+        w.UpdateLayout();
+        AssertButtonsNamed(w, "apps(목록)");
+        Assert.Contains(Find<Button>(w), b => System.Windows.Automation.AutomationProperties.GetName(b) == "제거 시작");
+        List<AppRow> Rows() => [.. Find<AppRow>(w)];
+        void Press(System.Windows.Input.Key key)
+        {
+            var row = Rows().Single(r => r.IsSelected);
+            row.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, PresentationSource.FromVisual(row)!, 0, key)
+                { RoutedEvent = System.Windows.Input.Keyboard.KeyDownEvent });
+        }
+        async Task Expect(string name)
+        {
+            await Task.Delay(50);
+            Assert.Equal(name, vm.Selected!.Name);
+            var on = Assert.Single(Rows(), r => r.IsSelected);
+            Assert.Equal(name, on.Id);
+            Assert.Same(on, Assert.Single(Rows(), System.Windows.Input.KeyboardNavigation.GetIsTabStop)); // Tab은 고른 줄에서 한 번만 멈춘다
+        }
+        Assert.All(Rows(), r => Assert.True(r.Focusable));
+        await Expect("Alpha");
+        var first = Rows()[0];
+        Press(System.Windows.Input.Key.Down);
+        await Expect("Beta");
+        Assert.Same(first, Rows()[0]); // 고르기만 바뀌면 줄을 다시 만들지 않는다(초점 유지)
+        Assert.True(Rows()[1].IsFocused);
+        Press(System.Windows.Input.Key.End);
+        await Expect("Gamma");
+        Press(System.Windows.Input.Key.Down);
+        await Expect("Gamma");
+        Press(System.Windows.Input.Key.Home);
+        await Expect("Alpha");
+
+        var peer = UIElementAutomationPeer.CreatePeerForElement(Rows()[1]);
+        Assert.Equal(AutomationControlType.ListItem, peer.GetAutomationControlType());
+        Assert.Equal("Beta", peer.GetName());
+        Assert.True(peer.IsKeyboardFocusable());
+        var item = Assert.IsAssignableFrom<System.Windows.Automation.Provider.ISelectionItemProvider>(peer.GetPattern(PatternInterface.SelectionItem));
+        Assert.False(item.IsSelected);
+        item.Select();
+        await Expect("Beta");
+        Assert.True(item.IsSelected);
+
+        engine.Apps.RemoveAt(1); // 목록이 바뀌면 다시 그린다
+        await vm.RefreshAsync();
+        await Expect("Alpha");
+        w.Close();
     }
 
     private static IEnumerable<T> Find<T>(DependencyObject root) where T : DependencyObject

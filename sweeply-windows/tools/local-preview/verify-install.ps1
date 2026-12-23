@@ -100,6 +100,8 @@ $expected=Join-Path $d 'expected'
 Expand-Archive -LiteralPath $zip -DestinationPath $expected
 Copy-Item -LiteralPath $script -Destination $expected
 $version=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../../VERSION')).Trim()
+$preview=([xml][IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../Directory.Build.props'))).SelectSingleNode('//SweeplyPreview')
+if($preview -and $preview.InnerText){ $version += '-' + $preview.InnerText }
 $id=[Guid]::NewGuid()
 $id.ToString('N') | Set-Content -LiteralPath (Join-Path $d 'installation-id.txt') -Encoding ascii
 $i=& $oldScript -Archive $oldZip -Sha256 $oldHash -PreviewId $id

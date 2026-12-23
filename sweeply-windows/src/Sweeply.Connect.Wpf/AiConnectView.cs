@@ -191,6 +191,7 @@ public sealed class AiConnectView : UserControl
             content = H(g, new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center });
         }
         var b = new Button { Content = content, IsEnabled = enabled };
+        if (glyph is not null) System.Windows.Automation.AutomationProperties.SetName(b, text); // 내용이 패널이면 자동화 이름이 빈다
         if (accent) b.SetResourceReference(StyleProperty, "AccentButtonStyle");
         return b;
     }

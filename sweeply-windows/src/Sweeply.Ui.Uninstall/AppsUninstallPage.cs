@@ -187,7 +187,7 @@ public sealed class AppsUninstallPage : UserControl
         var app = plan.App;
         var body = new StackPanel { Margin = new Thickness(24, 24, 24, 20) };
         body.Children.Add(T($"{AppNames.CleanName(app.Name)}을(를) 관리자 권한으로 제거할까요?", "Subtitle").Also(t => t.TextWrapping = TextWrapping.Wrap).M(0, 0, 0, 6));
-        body.Children.Add(T("컴퓨터 전체에 설치된 앱이라 이 PC의 모든 사용자에게서 지워져요. 다음에 Windows 확인 창(UAC)이 한 번 떠요 — 프로그램 이름이 ‘Sweeply 관리자 도우미’인지 보고 예를 누르세요. ‘아니요’를 누르면 아무것도 바뀌지 않아요.", "Body")
+        body.Children.Add(T("컴퓨터 전체에 설치된 앱이라 이 PC의 모든 사용자에게서 지워져요. 다음에 Windows 확인 창(UAC)이 한 번 떠요. " + UacGuide.HowToCheck + " ‘아니요’를 누르면 아무것도 바뀌지 않아요.", "Body")
             .Fg("TextFillColorSecondaryBrush").Also(t => t.TextWrapping = TextWrapping.Wrap).M(0, 0, 0, 12));
         body.Children.Add(T("도우미가 실행할 명령 · 레지스트리에서 다시 읽어 직접 만들어요", "Secondary"));
         body.Children.Add(Code(plan.DisplayCommand).M(0, 4, 0, 12));
@@ -300,7 +300,7 @@ public sealed class AppsUninstallPage : UserControl
         if (started is null)
         {
             body = V(T("Windows 확인 창(UAC)을 기다리고 있어요", "Subtitle", 18),
-                T("‘Sweeply 관리자 도우미’ 확인 창에서 예를 누르면 공식 제거 프로그램이 열려요. ‘아니요’를 누르면 아무것도 바뀌지 않아요.", "Body")
+                T(UacGuide.HowToCheck + " 그러면 공식 제거 프로그램이 열려요. ‘아니요’를 누르면 아무것도 바뀌지 않아요.", "Body")
                     .Fg("TextFillColorSecondaryBrush").Also(t => t.TextWrapping = TextWrapping.Wrap).M(0, 4, 0, 0),
                 spinner);
         }
