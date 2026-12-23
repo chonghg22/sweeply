@@ -412,4 +412,86 @@ public class ElevationHardeningTests
             i => Assert.Contains("지금 설치된", i.Blocked));
         Assert.DoesNotContain(scan.DefaultSelection, id => scan.Item(id)!.Blocked is not null);
     }
+
+    // ---- 2차 재확인 G · H ----
+
+    [Theory]
+    [InlineData(@"C:\Program Files\App\unins.exe /S", true, "Exists")]                     // 따옴표 없는 공백 경로, 파일 있음
+    [InlineData(@"C:\Program Files\App\unins.exe /S", false, "Missing")]
+    [InlineData(@"""C:\Program Files\App\unins.exe"" /S", true, "Exists")]
+    [InlineData(@"""C:\Program Files\App\unins.exe"" /S", false, "Missing")]
+    [InlineData(@"rundll32.exe ""C:\Program Files\App\app.dll"",Uninstall", true, "Exists")]
+    [InlineData(@"rundll32.exe C:\Program Files\App\app.dll,Uninstall", false, "Unknown")] // 따옴표 없는 DLL 경로는 확실하지 않음
+    [InlineData(@"C:\Windows\System32\rundll32.exe ""C:\Program Files\App\app.dll"",Uninstall", false, "Missing")]
+    [InlineData(@"regsvr32 /u /s ""C:\Program Files\App\app.dll""", true, "Exists")]
+    [InlineData(@"MsiExec.exe /X{7A3C0D52-1B9E-4F7A-9C11-5E3D2A6BE21F}", false, "Unknown")]
+    [InlineData(@"cmd.exe /c ""C:\Program Files\App\uninstall.bat""", false, "Unknown")]
+    [InlineData(@"unins000.exe /S", false, "Unknown")]                                          // 상대 경로
+    [InlineData(@"""C:\Program Files\App\unins.exe", false, "Unknown")]                        // 따옴표 안 닫힘
+    public void UninstallTargetIsResolvedAndUncertaintyIsReported(string command, bool fileThere, string expected)
+    {
+        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            @"C:\Program Files\App\unins.exe", @"C:\Program Files\App\app.dll", @"C:\Windows\System32\rundll32.exe",
+        };
+        bool Exists(string p) => p.Equals(@"C:\Windows\System32\rundll32.exe", StringComparison.OrdinalIgnoreCase) || fileThere && known.Contains(p);
+        Assert.Equal(expected, AppInventory.ResolveUninstallTarget(command, Exists).State.ToString());
+    }
+
+    /// <summary>제거 명령이 셸 없이 실행할 수 없는 꼴(따옴표 없는 공백 경로 · rundll32)이어도, 대상 파일이 있으면 '살아 있음' — 위조 정리 거부</summary>
+    [Theory]
+    [InlineData("unquoted", false)]
+    [InlineData("unquoted", true)]
+    [InlineData("rundll32", false)]
+    [InlineData("rundll32", true)]
+    public void LiveAppWithUninterpretableCommandIsNotTreatedAsRemoved(string form, bool fakeKey)
+    {
+        using var app = new FakeApp(FakeUninstaller());
+        app.AddMachineApp(FakeUninstaller());
+        string dll = Path.Combine(app.StudioInstallDir!, @"plugins\render.dll");
+        using (var k = Registry.CurrentUser.OpenSubKey(app.StudioUninstallKey!, writable: true)!)
+        {
+            k.SetValue("UninstallString", form == "unquoted" ? $"{app.StudioExe} /S" : $"rundll32.exe \"{dll}\",Uninstall");
+            k.DeleteValue("InstallLocation");
+        }
+        Assert.Contains(' ', app.StudioExe!); // 시험 경로에 공백이 있어야 '따옴표 없는 공백 경로'가 된다
+        var entry = AppInventory.Scan(app.Roots, false).Apps.Single(a => a.Name == FakeApp.StudioName);
+        var identity = AppIdentity.From(entry) with { KeyName = fakeKey ? "Fake" : entry.KeyName };
+        Assert.Equal(RemovalVerdict.stillInstalled, new LeftoverScanner(app.Env).Presence(AppIdentity.From(entry), AppInventory.Scan(app.Roots, false)));
+        string folderId = LeftoverScanner.MakeId(LeftoverKind.folder, app.StudioInstallDir!);
+        var svc = new ElevatedService(app.Env, null, new FakeTrasher(Path.Combine(app.Base, "bin")));
+        var reply = svc.Handle(new ElevationRequest { Session = "s", App = identity, ItemIds = [folderId], BrokenApp = true }, "s");
+        if (reply.Accepted) Assert.All(reply.Outcomes, o => Assert.False(o.Done, o.Display));
+        Assert.True(Directory.Exists(app.StudioInstallDir), reply.Error);
+        Assert.True(File.Exists(app.StudioExe));
+    }
+
+    [Fact]
+    public void ParentItemsHoldingABlockedItemAreBlockedToo()
+    {
+        using var app = new FakeApp(FakeUninstaller());
+        app.AddMachineApp(FakeUninstaller());
+        // 살아 있는 Lumen Studio와 이름이 비슷한 질의: Lumen Studio 키 · 데이터는 막히고, 그걸 품은 게시자 공용 키 · 폴더도 막혀야 한다
+        var probe = new AppIdentity { Name = "Lumen Studio", Publisher = FakeApp.Publisher, Source = AppSource.win32Machine64, KeyName = "Gone" };
+        var scan = new LeftoverScanner(app.Env).Scan(probe);
+        var childKey = scan.Items.Single(i => i.Display == @"HKLM\SOFTWARE\Lumen Labs\Lumen Studio");
+        Assert.NotNull(childKey.Blocked);
+        var parentKey = scan.Items.SingleOrDefault(i => i.Display == @"HKLM\SOFTWARE\Lumen Labs");
+        if (parentKey is not null) Assert.Contains("안에 정리하지 않는 항목", parentKey.Blocked);
+        string dataChild = Path.Combine(app.ProgramData, @"Lumen Labs\Lumen Studio");
+        string dataParent = Path.Combine(app.ProgramData, "Lumen Labs");
+        foreach (var i in scan.Items.Where(i => i.Location.Equals(dataParent, StringComparison.OrdinalIgnoreCase)))
+            Assert.NotNull(i.Blocked);
+        Assert.Contains(scan.Items, i => i.Blocked?.Contains("안에 정리하지 않는 항목") == true);
+
+        // 도우미에 상위 항목을 골라 보내도 하위(살아 있는 앱 것)까지 지워지지 않는다
+        var parentIds = scan.Items.Where(i => i.RequiresAdmin && (i.Display == @"HKLM\SOFTWARE\Lumen Labs" || i.Location.Equals(dataParent, StringComparison.OrdinalIgnoreCase)))
+            .Select(i => i.Id).ToList();
+        Assert.NotEmpty(parentIds);
+        var reply = new ElevatedService(app.Env, null, new FakeTrasher(Path.Combine(app.Base, "bin"))).Handle(
+            new ElevationRequest { Session = "s", App = probe, ItemIds = parentIds }, "s");
+        if (reply.Accepted) Assert.All(reply.Outcomes, o => Assert.False(o.Done, o.Display));
+        Assert.True(app.KeyExists(RegistryHive.CurrentUser, app.Roots.MachineSoftware + @"\Lumen Labs\Lumen Studio"));
+        Assert.True(Directory.Exists(dataChild));
+    }
 }

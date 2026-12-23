@@ -48,6 +48,8 @@ public sealed record PackageRecord
 /// 설치된 앱 목록(읽기 전용). Win32: HKLM 64 · HKLM 32(WOW6432Node) · HKCU의 Uninstall 키. MSIX: 현재 사용자 패키지.
 /// 아무것도 실행하지 않는다 — 제거 명령은 어떻게 실행할 수 있는지만 분류한다.
 /// </summary>
+public enum UninstallTargetState { Exists, Missing, Unknown }
+
 public static partial class AppInventory
 {
     private const string UninstallKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
@@ -244,13 +246,95 @@ public static partial class AppInventory
     public static bool MissingUninstaller(UninstallRecord r)
     {
         if (r.WindowsInstaller == 1 || string.IsNullOrWhiteSpace(r.UninstallString)) return false;
-        var args = Win32.SplitCommandLine(Environment.ExpandEnvironmentVariables(r.UninstallString.Trim()));
-        if (args.Length == 0) return false;
-        string exe = args[0];
-        if (!exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || !Path.IsPathFullyQualified(exe)) return false;
-        string file = Path.GetFileName(exe);
-        if (file.Equals("msiexec.exe", StringComparison.OrdinalIgnoreCase)) return false;
-        return !File.Exists(exe);
+        return ResolveUninstallTarget(r.UninstallString).State == UninstallTargetState.Missing;
+    }
+
+    /// <summary>
+    /// 제거 명령이 실제로 가리키는 파일을 찾는다(실행하지 않는다). 살아 있는지 · 고장인지 판정에 쓴다.
+    /// <list type="bullet">
+    /// <item>따옴표로 시작하면 따옴표 안의 경로.</item>
+    /// <item>따옴표 없는 공백 경로(<c>C:\Program Files\App\unins.exe /S</c>)는 공백마다 잘라 <c>.exe</c>로 끝나는 앞부분을 차례로 본다.</item>
+    /// <item><c>rundll32</c> · <c>regsvr32</c>는 인자의 DLL(쉼표 앞 · 스위치 뒤).</item>
+    /// <item>msiexec · 그 밖의 해석기(cmd · PowerShell …) · 상대 경로는 <see cref="UninstallTargetState.Unknown"/> — 부르는 쪽은 '살아 있음'으로 본다.</item>
+    /// </list>
+    /// 파일이 있다고 확인하면 <see cref="UninstallTargetState.Exists"/>, 절대 경로를 정확히 알았는데 없으면 <see cref="UninstallTargetState.Missing"/>.
+    /// </summary>
+    public static (UninstallTargetState State, string? Path) ResolveUninstallTarget(string uninstallString, Func<string, bool>? fileExists = null)
+    {
+        fileExists ??= File.Exists;
+        string s = Environment.ExpandEnvironmentVariables(uninstallString.Trim());
+        if (s.Length == 0) return (UninstallTargetState.Unknown, null);
+        string first, rest;
+        if (s.StartsWith('"'))
+        {
+            int end = s.IndexOf('"', 1);
+            if (end < 0) return (UninstallTargetState.Unknown, null);
+            first = s[1..end];
+            rest = s[(end + 1)..].Trim();
+        }
+        else
+        {
+            // 따옴표 없는 경로: 공백마다 잘라 .exe로 끝나는 앞부분 중 있는 파일
+            string? firstExe = null;
+            for (int i = 0; i <= s.Length; i++)
+            {
+                if (i < s.Length && s[i] is not (' ' or '\t')) continue;
+                string candidate = s[..i];
+                if (!candidate.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!System.IO.Path.IsPathFullyQualified(candidate)) { firstExe ??= candidate; continue; }
+                if (fileExists(candidate)) return Classify(candidate, s[i..].Trim(), fileExists);
+                firstExe ??= candidate;
+            }
+            // 해석기 이름만 적힌 경우(rundll32.exe x.dll,Entry · regsvr32 /u x.dll)는 아래에서 인자를 본다
+            int sp = s.IndexOfAny([' ', '\t']);
+            first = sp < 0 ? s : s[..sp];
+            rest = sp < 0 ? "" : s[sp..].Trim();
+            if (firstExe is null) return IsDllHost(System.IO.Path.GetFileName(first)) ? Classify(first, rest, fileExists) : (UninstallTargetState.Unknown, null);
+            if (!IsDllHost(System.IO.Path.GetFileName(first)))
+                return System.IO.Path.IsPathFullyQualified(firstExe) ? (UninstallTargetState.Missing, firstExe) : (UninstallTargetState.Unknown, null);
+        }
+        if (IsDllHost(System.IO.Path.GetFileName(first)) || first.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || IsDllHost(first))
+            return Classify(first, rest, fileExists);
+        return (UninstallTargetState.Unknown, null);
+    }
+
+    private static bool IsDllHost(string file) => file.Equals("rundll32.exe", StringComparison.OrdinalIgnoreCase) || file.Equals("rundll32", StringComparison.OrdinalIgnoreCase)
+        || file.Equals("regsvr32.exe", StringComparison.OrdinalIgnoreCase) || file.Equals("regsvr32", StringComparison.OrdinalIgnoreCase);
+
+    private static (UninstallTargetState, string?) Classify(string exe, string rest, Func<string, bool> fileExists)
+    {
+        string file = System.IO.Path.GetFileName(exe);
+        if (file.Equals("msiexec.exe", StringComparison.OrdinalIgnoreCase) || file.Equals("msiexec", StringComparison.OrdinalIgnoreCase))
+            return (UninstallTargetState.Unknown, null);
+        if (IsDllHost(file))
+        {
+            // 인자에서 DLL: 스위치(/u /s …)를 건너뛴 첫 인자, 쉼표 앞
+            // 스위치(/u /s …)를 건너뛴 나머지. 따옴표면 따옴표 안, 아니면 쉼표 앞까지(공백이 든 경로일 수 있음)
+            string r = rest;
+            while (r.Length > 1 && (r[0] is '/' or '-'))
+            {
+                int sp2 = r.IndexOf(' ');
+                r = sp2 < 0 ? "" : r[sp2..].TrimStart();
+            }
+            if (r.Length == 0) return (UninstallTargetState.Unknown, null);
+            bool quoted = r.StartsWith('"');
+            string dll;
+            if (quoted)
+            {
+                int end = r.IndexOf('"', 1);
+                if (end < 0) return (UninstallTargetState.Unknown, null);
+                dll = r[1..end];
+            }
+            else dll = r.Split(',')[0].Trim();
+            if (!System.IO.Path.IsPathFullyQualified(dll)) return (UninstallTargetState.Unknown, null);
+            if (fileExists(dll)) return (UninstallTargetState.Exists, dll);
+            // 따옴표 없는 공백 경로는 어디서 끊기는지 확실하지 않다 → 모름(살아 있음 쪽)
+            return !quoted && dll.Contains(' ') ? (UninstallTargetState.Unknown, null) : (UninstallTargetState.Missing, dll);
+        }
+        string[] interpreters = ["cmd.exe", "cmd", "powershell.exe", "powershell", "pwsh.exe", "pwsh", "wscript.exe", "cscript.exe", "mshta.exe"];
+        if (interpreters.Contains(file, StringComparer.OrdinalIgnoreCase)) return (UninstallTargetState.Unknown, null);
+        if (!System.IO.Path.IsPathFullyQualified(exe)) return (UninstallTargetState.Unknown, null);
+        return fileExists(exe) ? (UninstallTargetState.Exists, exe) : (UninstallTargetState.Missing, exe);
     }
 
     /// <summary>제품 코드: 키 이름이 <c>{GUID}</c>이면 그것, 아니면 msiexec 명령의 <c>/X{GUID}</c> · <c>/I{GUID}</c>. 없으면 null.</summary>
