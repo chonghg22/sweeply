@@ -12,6 +12,7 @@ public sealed partial class Cleaner
     /// <list type="number">
     /// <item>결과 객체를 믿지 않는다: 같은 앱으로 <b>다시 찾고</b>, 다시 찾은 결과에 같은 ID로 있는 항목만 정리한다(위치도 다시 찾은 쪽 것).</item>
     /// <item>앱이 아직 설치돼 있으면 아무것도 하지 않는다.</item>
+    /// <item>정리하지 않는 항목(고르지 않음 · 막힘 · 판정 바뀜)을 품은 폴더 · 키는 통째로 정리하지 않는다. 그 안의 고른 항목만 따로 정리한다.</item>
     /// <item>파일 · 폴더는 <see cref="PathGuard"/>로 다시 검사하고 휴지통으로만 옮긴다(영구 삭제로 대신하지 않는다).</item>
     /// <item>레지스트리는 허용 목록 · 링크 검사를 다시 하고, .reg 백업을 쓰고 다시 읽어 확인한 뒤에만, 백업한 내용과 같을 때만 지운다.</item>
     /// </list>
@@ -63,6 +64,21 @@ public sealed partial class Cleaner
             }
             (item.IsRegistry ? keys : files).Add(item);
         }
+
+        // 통째로 옮기면 정리하지 않을 항목까지 사라지는 상위 폴더 · 키는 뺀다(화면이 이미 막지만 여기서 다시 지킨다).
+        // 다시 찾은 결과와 확인할 때의 결과를 모두 본다.
+        var accepted = files.Concat(keys).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
+        var kept = fresh.Items.Where(i => !accepted.Contains(i.Id))
+            .Concat(result.Items.Where(i => i.RequiresAdmin == admin && !itemIds.Contains(i.Id))).ToList();
+        bool HoldsKept(LeftoverItem item)
+        {
+            if (kept.FirstOrDefault(item.Holds) is not { } inner) return false;
+            outcomes.Add(new LeftoverOutcome(item.Id, item.Display, item.Kind, item.RequiresAdmin, false,
+                $"안에 정리하지 않는 항목({inner.Display})이 있어 통째로 정리하지 않음", 0));
+            return true;
+        }
+        files.RemoveAll(HoldsKept);
+        keys.RemoveAll(HoldsKept);
 
         // 파일: 위가 먼저(같은 폴더 안 항목은 이미 옮긴 폴더와 함께 간다)
         var guard = env.FileGuard(admin);

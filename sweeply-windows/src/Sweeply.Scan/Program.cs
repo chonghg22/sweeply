@@ -276,7 +276,7 @@ public static class Program
             o.WriteLine();
             o.WriteLine($"[{(g.Key.RequiresAdmin ? "관리자 필요 · " : "")}{g.Key.Confidence switch { LeftoverConfidence.exact => "정확히 일치", LeftoverConfidence.nameOnly => "이름만 비슷", _ => "함께 쓰는 곳" }}]");
             foreach (var i in g)
-                o.WriteLine($"  {(i.SelectedByDefault ? "[v]" : "[ ]")} {(i.IsRegistry ? "" : Format.Bytes(i.Size)),9}  {i.Display}  — {i.Reason}{(i.Warning is null ? "" : " ⚠ " + i.Warning)}");
+                o.WriteLine($"  {(r.DefaultSelection.Contains(i.Id) ? "[v]" : "[ ]")} {(i.IsRegistry ? "" : Format.Bytes(i.Size)),9}  {i.Display}  — {i.Reason}{(i.Warning is null ? "" : " ⚠ " + i.Warning)}");
         }
         if (r.Skipped.Count > 0)
         {

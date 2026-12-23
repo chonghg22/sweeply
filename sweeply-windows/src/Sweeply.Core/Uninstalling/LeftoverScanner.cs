@@ -133,8 +133,7 @@ public sealed partial class LeftoverScanner
         return items.Select(i =>
         {
             if (i.Blocked is not null) return i;
-            var inner = blocked.FirstOrDefault(b => b.IsRegistry == i.IsRegistry && b.Location.Length > i.Location.Length
-                && b.Location.StartsWith(i.Location.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase));
+            var inner = blocked.FirstOrDefault(i.Holds);
             return inner is null ? i : i with { Blocked = $"안에 정리하지 않는 항목({inner.Display})이 있어 함께 정리하지 않아요" };
         }).ToList();
     }

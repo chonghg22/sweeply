@@ -166,13 +166,90 @@ public class UninstallViewModelTests
         long before = vm.SelectedBytes;
         var low = vm.SelectedItems.Single(i => i.Location == app.P(@"AppData\LocalLow\Lumen Labs\Lumen Notes")); // LocalLow의 게시자 폴더도 골라져 있다
         Assert.Equal(vm.SelectedItems.Where(i => !i.IsRegistry).Sum(i => i.Size) - child.Size - low.Size, before);
-        vm.Toggle(parent.Id, false); // 부모를 빼면 자식만
+        vm.Toggle(parent.Id, false); // 부모만 빼면 자식은 그대로
         Assert.Equal(before - parent.Size + child.Size, vm.SelectedBytes);
         vm.Toggle(parent.Id, true);
         vm.AskClean();
         await vm.ConfirmCleanAsync();
         Assert.All(vm.Outcomes, o => Assert.True(o.Done, o.Reason));
         Assert.Equal(before, vm.UserReport!.TrashedBytes);
+    }
+
+    /// <summary>같은 게시자의 다른 앱이 없는 가짜 앱을 제거한 상태(게시자 폴더 · 키도 이 앱 것)</summary>
+    private static async Task<UninstallViewModel> Leftovers(FakeApp app)
+    {
+        Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(app.Roots.UserSoftware + @"\Microsoft\Windows\CurrentVersion\Uninstall\" + FakeApp.SyncProductCode);
+        var vm = new UninstallViewModel(new TestEngine(app));
+        await vm.RefreshAsync();
+        vm.Select(vm.Apps.Single(a => a.ProductCode == FakeApp.ProductCode));
+        vm.AskUninstall();
+        await vm.StartUninstallAsync();
+        return vm;
+    }
+
+    [Fact]
+    public async Task UncheckedChildIsNeverMovedWithItsCheckedParent()
+    {
+        using var app = new FakeApp(FakeApp.BuiltExe(@"tests\Sweeply.FakeUninstaller", "Sweeply.FakeUninstaller.exe"));
+        var vm = await Leftovers(app);
+        var parent = vm.SelectedItems.Single(i => i.Location == app.Local("Lumen Labs"));
+        var child = vm.SelectedItems.Single(i => i.Location == app.Local(@"Lumen Labs\Lumen Notes"));
+        long before = vm.SelectedBytes;
+
+        vm.Toggle(child.Id, false); // 안의 항목을 빼면 상위 체크도 빠진다(화면에 그대로 보인다)
+        Assert.DoesNotContain(parent.Id, vm.Selection);
+        Assert.Equal(before - parent.Size, vm.SelectedBytes);
+        vm.Toggle(parent.Id, true); // 상위를 다시 고르면 안의 항목도 함께 골라진다
+        Assert.Contains(child.Id, vm.Selection);
+        Assert.Equal(before, vm.SelectedBytes);
+
+        vm.Toggle(child.Id, false);
+        long shown = vm.SelectedBytes;
+        vm.AskClean();
+        await vm.ConfirmCleanAsync();
+        Assert.True(File.Exists(app.Local(@"Lumen Labs\Lumen Notes\Cache\data_0")));
+        Assert.DoesNotContain(vm.Outcomes, o => o.Id == parent.Id || o.Id == child.Id);
+        Assert.All(vm.Outcomes, o => Assert.True(o.Done, o.Reason));
+        Assert.Equal(shown, vm.UserReport!.TrashedBytes);
+        Assert.Contains(vm.Untouched, i => i.Id == child.Id);
+    }
+
+    [Fact]
+    public async Task CleanerRefusesAParentHoldingAnUnselectedItemEvenIfAsked()
+    {
+        using var app = new FakeApp(FakeApp.BuiltExe(@"tests\Sweeply.FakeUninstaller", "Sweeply.FakeUninstaller.exe"));
+        var vm = await Leftovers(app);
+        var scan = vm.Scan!;
+        // 화면을 거치지 않고 상위 폴더 · 상위 키만 골라 보낸다
+        var folder = scan.Items.Single(i => i.Location == app.Local("Lumen Labs"));
+        var childKey = scan.Items.Single(i => i.IsRegistry && !i.RequiresAdmin && i.Display.EndsWith(@"\Lumen Labs\Lumen Notes"));
+        var key = scan.Items.Single(i => i.IsRegistry && i.Holds(childKey));
+        var low = scan.Items.Single(i => i.Location == app.P(@"AppData\LocalLow\Lumen Labs\Lumen Notes"));
+        var report = new Cleaner(app.Env, new FakeTrasher(Path.Combine(app.Base, "bin2")))
+            .CleanLeftovers(new HashSet<string> { folder.Id, key.Id, low.Id }, scan, admin: false);
+        foreach (var id in new[] { folder.Id, key.Id })
+        {
+            var o = report.Outcomes.Single(x => x.Id == id);
+            Assert.False(o.Done);
+            Assert.Contains("안에 정리하지 않는 항목", o.Reason);
+        }
+        Assert.True(report.Outcomes.Single(x => x.Id == low.Id).Done); // 다른 고른 항목은 정리한다
+        Assert.True(File.Exists(app.Local(@"Lumen Labs\Lumen Notes\Cache\data_0")));
+        Assert.True(app.KeyExists(Microsoft.Win32.RegistryHive.CurrentUser, app.Roots.UserSoftware + @"\Lumen Labs\Lumen Notes"));
+        Assert.Null(report.BackupPath);
+    }
+
+    [Fact]
+    public void DefaultSelectionSkipsParentsHoldingAnItemThatIsNotPicked()
+    {
+        static LeftoverItem Item(string path, LeftoverConfidence c = LeftoverConfidence.exact) => new()
+            { Id = path, Kind = LeftoverKind.folder, Location = path, Display = path, Confidence = c, Reason = "" };
+        var scan = new LeftoverScanResult
+        {
+            App = new AppIdentity { Name = "App" }, ScannedAt = DateTimeOffset.Now, Verdict = RemovalVerdict.removed,
+            Items = [Item(@"C:\x\Pub"), Item(@"C:\x\Pub\App"), Item(@"C:\x\Pub\App Helper", LeftoverConfidence.nameOnly), Item(@"C:\x\Pub2")],
+        };
+        Assert.Equal([@"C:\x\Pub2", @"C:\x\Pub\App"], scan.DefaultSelection.Order(StringComparer.Ordinal));
     }
 
     [Fact]

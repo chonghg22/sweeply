@@ -65,6 +65,9 @@ public sealed record LeftoverItem
     public int ValueCount { get; init; }
 
     [JsonIgnore] public bool IsRegistry => Kind == LeftoverKind.registryKey;
+    /// <summary><paramref name="other"/>가 이 폴더 · 키 안에 있는지(자기 자신은 아님). 이 항목을 정리하면 함께 사라진다.</summary>
+    public bool Holds(LeftoverItem other) => other.IsRegistry == IsRegistry && other.Location.Length > Location.Length
+        && other.Location.StartsWith(Location.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
     /// <summary>정확히 일치 · 경고 없음 · 관리자 불필요일 때만 기본 선택</summary>
     /// <summary>
     /// 고를 수 없는 이유(있으면 정리하지 않는다). 예: 이 앱의 서비스 · 드라이버가 아직 등록돼 있어 폴더를 지우면 부팅 · 실행 오류가 날 수 있다.
@@ -106,7 +109,9 @@ public sealed record LeftoverScanResult
     [JsonIgnore] public bool CanClean => Verdict == RemovalVerdict.removed || CleanableAsBroken;
 
     public LeftoverItem? Item(string id) => Items.FirstOrDefault(i => i.Id == id);
-    public IReadOnlySet<string> DefaultSelection => Items.Where(i => i.SelectedByDefault).Select(i => i.Id).ToHashSet();
+    /// <summary>기본 선택. 기본으로 고르지 않는 항목을 품은 폴더 · 키는 통째로 옮기면 그것까지 사라지므로 뺀다.</summary>
+    public IReadOnlySet<string> DefaultSelection => Items
+        .Where(i => i.SelectedByDefault && !Items.Any(o => !o.SelectedByDefault && i.Holds(o))).Select(i => i.Id).ToHashSet();
 }
 
 /// <summary>

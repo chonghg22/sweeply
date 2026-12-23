@@ -377,10 +377,23 @@ public sealed class UninstallViewModel : INotifyPropertyChanged
     /// <summary>고를 수 있는 항목인지: 막힌 항목(서비스 · 드라이버)은 안 되고, 관리자 항목은 도우미가 있을 때만</summary>
     public bool CanSelect(LeftoverItem item) => item.Blocked is null && (!item.RequiresAdmin || _engine.AdminAvailable);
 
+    /// <summary>
+    /// 폴더 · 키는 통째로 정리되므로 그 안의 항목과 함께 움직인다: 안의 항목을 빼면 그것을 품은 상위도 빠지고(나머지 고른 항목은 따로 정리),
+    /// 상위를 고르면 안의 항목도 함께 골라진다. 그래서 체크를 뺀 항목이 상위와 함께 사라지지 않는다.
+    /// </summary>
     public void Toggle(string id, bool on)
     {
-        if (on && Scan?.Item(id) is { } item && CanSelect(item)) Selection.Add(id);
-        else Selection.Remove(id);
+        if (Scan?.Item(id) is not { } item) Selection.Remove(id);
+        else if (on && CanSelect(item) && Scan.Items.Where(item.Holds).All(CanSelect))
+        {
+            Selection.Add(id);
+            foreach (var inner in Scan.Items.Where(item.Holds)) Selection.Add(inner.Id);
+        }
+        else
+        {
+            Selection.Remove(id);
+            foreach (var outer in Scan.Items.Where(i => i.Holds(item))) Selection.Remove(outer.Id);
+        }
         Notify(nameof(Selection));
     }
 
