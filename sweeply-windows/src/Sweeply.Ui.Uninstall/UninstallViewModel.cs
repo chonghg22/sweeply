@@ -186,7 +186,7 @@ public sealed class UninstallViewModel : INotifyPropertyChanged
         }
         Loading = false;
         var keep = selectId ?? Selected?.Id;
-        Select(Apps.FirstOrDefault(a => a.Id == keep) ?? VisibleApps.FirstOrDefault(a => a.IsRemovable));
+        Select(Filtered.FirstOrDefault(a => a.Id == keep) ?? FirstVisible());
         _ = MeasureMissingAsync();
     }
 
@@ -225,8 +225,21 @@ public sealed class UninstallViewModel : INotifyPropertyChanged
         }, cts.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
-    public void SetSearch(string text) { Search = text; Notify(nameof(Search)); }
-    public void SetFilter(AppFilter f) { Filter = f; Notify(nameof(Filter)); }
+    public void SetSearch(string text) { Search = text; KeepSelectionVisible(); Notify(nameof(Search)); }
+    public void SetFilter(AppFilter f) { Filter = f; KeepSelectionVisible(); Notify(nameof(Filter)); }
+
+    private AppEntry? FirstVisible() => VisibleApps.FirstOrDefault(a => a.IsRemovable);
+
+    /// <summary>고른 앱이 검색 · 종류에서 빠지면 보이는 첫 앱을 고른다(없으면 해제). 목록에 없는 앱의 제거 단추가 남지 않게.</summary>
+    private void KeepSelectionVisible()
+    {
+        if (Selected is { } s && Filtered.Any(a => a.Id == s.Id)) return;
+        var next = FirstVisible();
+        if (next is null && Selected is null) return;
+        // 이전 앱을 묻던 확인 창을 다른 앱의 것으로 바꾸지 않는다
+        if (OpenDialog is Dialog.ConfirmUninstall or Dialog.ConfirmBroken) OpenDialog = Dialog.None;
+        Select(next);
+    }
 
     public void Select(AppEntry? app)
     {
@@ -382,7 +395,7 @@ public sealed class UninstallViewModel : INotifyPropertyChanged
     public IEnumerable<LeftoverItem> SelectedItems => Scan?.Items.Where(i => Selection.Contains(i.Id) && CanSelect(i)) ?? [];
     public IEnumerable<LeftoverItem> SelectedUserItems => SelectedItems.Where(i => !i.RequiresAdmin);
     public IEnumerable<LeftoverItem> SelectedAdminItems => SelectedItems.Where(i => i.RequiresAdmin);
-    public long SelectedBytes => SelectedItems.Where(i => !i.IsRegistry).Sum(i => i.Size);
+    public long SelectedBytes => LeftoverSizes.Total(SelectedItems);
 
     // ---- ③ 정리 · ④ 완료 ----
 

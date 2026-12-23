@@ -152,7 +152,11 @@ $sha = (Get-Content ($zip + '.sha256')).Split(' ')[0]
 .\out\preview\install.ps1 -Archive $zip -Sha256 $sha
 ```
 
-패키지는 Sweeply.exe와 NativeAOT sweeply-mcp.exe를 `%LOCALAPPDATA%\Programs\Sweeply`에 나란히 둔다. 시작 메뉴 바로가기와 제거 정보는 현재 사용자에게 등록한다. Windows 설정 › 앱 › 설치된 앱에서 Sweeply를 제거하거나 설치 디렉터리의 install.ps1에 -Uninstall을 전달할 수 있다.
+패키지는 Sweeply.exe와 NativeAOT sweeply-mcp.exe · sweeply-elevate.exe(관리자 도우미)를 `%LOCALAPPDATA%\Programs\Sweeply`에 나란히 둔다. 시작 메뉴 바로가기와 제거 정보는 현재 사용자에게 등록한다. Windows 설정 › 앱 › 설치된 앱에서 Sweeply를 제거하거나 설치 디렉터리의 install.ps1에 -Uninstall을 전달할 수 있다.
+
+CI(windows 워크플로)도 같은 세 exe를 산출물 `Sweeply-windows-x64` · `sweeply-mcp-win-x64` · `sweeply-elevate-win-x64`로 올린다. 공개 ZIP은 이 세 파일을 ZIP 맨 위에 넣어 만든다(`install.ps1`은 이 셋만 든 ZIP만 받는다).
+
+표시 버전(설정 › 앱, Sweeply 설정 화면)은 `VERSION` 뒤에 `Directory.Build.props`의 `SweeplyPreview`를 붙인 값이다(`0.4.0-preview.3`). 미리보기를 새로 낼 때 이 값을 올리고 정식 릴리스에서는 비운다. 업데이트 확인은 `-` 앞만 비교하므로 정식 `0.4.0`을 새 버전으로 알리지 않는다.
 
 ### GitHub Release에서 받아 설치하기
 
@@ -163,7 +167,7 @@ $sha = (Get-Content ($zip + '.sha256')).Split(' ')[0]
    powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Archive .\Sweeply-windows-x64-preview.zip -Sha256 <.sha256 파일의 값>
    ```
 
-3. 업데이트는 새 릴리스의 세 파일을 받아 2번의 같은 명령을 새 파일(새 install.ps1·ZIP·`-Sha256` 값)로 다시 실행한다. 미리 제거하지 않는다. 설치 스크립트는 설치 위치의 `user-install.txt` 표식, 등록 키의 InstallLocation, 폴더 안 파일(Sweeply.exe·sweeply-mcp.exe·install.ps1·user-install.txt)이 모두 자기가 만든 것과 맞을 때만 교체하고, 낯선 파일이 있으면 아무것도 지우지 않고 거부한다. 새 파일은 같은 볼륨의 임시 폴더에 먼저 풀어 확인한다. 설치 위치의 Sweeply.exe·sweeply-mcp.exe가 실행 중이면 강제로 끄지 않고 "닫고 다시 실행"하라며 멈춘다. 파일을 바꾸다 실패하면 이전 파일로 되돌린다. 바꾼 뒤 바로가기와 등록 키(DisplayVersion 포함)를 갱신한다. 설정(`%LOCALAPPDATA%\Sweeply`)과 AI 연결 설정은 건드리지 않는다.
+3. 업데이트는 새 릴리스의 세 파일을 받아 2번의 같은 명령을 새 파일(새 install.ps1·ZIP·`-Sha256` 값)로 다시 실행한다. 미리 제거하지 않는다. 설치 스크립트는 설치 위치의 `user-install.txt` 표식, 등록 키의 InstallLocation, 폴더 안 파일(Sweeply.exe·sweeply-mcp.exe·sweeply-elevate.exe·install.ps1·user-install.txt)이 모두 자기가 만든 것과 맞을 때만 교체하고, 낯선 파일이 있으면 아무것도 지우지 않고 거부한다. 새 파일은 같은 볼륨의 임시 폴더에 먼저 풀어 확인한다. 설치 위치의 Sweeply.exe·sweeply-mcp.exe가 실행 중이면 강제로 끄지 않고 "닫고 다시 실행"하라며 멈춘다. 파일을 바꾸다 실패하면 이전 파일로 되돌린다. 바꾼 뒤 바로가기와 등록 키(DisplayVersion 포함)를 갱신한다. 설정(`%LOCALAPPDATA%\Sweeply`)과 AI 연결 설정은 건드리지 않는다.
 4. 제거는 Windows 설정 › 앱 › 설치된 앱에서 Sweeply를 고르거나, 같은 명령에서 `-Archive`·`-Sha256` 대신 `-Uninstall`을 준다(`powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall`). 스크립트는 정해진 사용자 설치 위치만 제거한다.
 
 설치 스크립트는 ZIP 해시를 먼저 확인하고, 관리자 토큰이면 거부한다. 설치 위치에 놓은 install.ps1·Sweeply.exe·sweeply-mcp.exe에서는 인터넷에서 받은 표시(Zone.Identifier)를 지운다. 등록되는 제거 명령도 `-ExecutionPolicy Bypass`로 고정 경로의 install.ps1을 실행하므로 Restricted·RemoteSigned PC에서도 설정 앱의 제거가 동작한다. 1차 미리보기는 코드 서명이 없어 처음 실행할 때 SmartScreen 경고("Windows의 PC 보호")가 뜰 수 있다.
@@ -196,7 +200,7 @@ $sha = (Get-Content ($zip + '.sha256')).Split(' ')[0]
 - **해석 · 인자**: 셸 없이 `CreateProcessW`. 해석기(cmd · PowerShell · 스크립트 호스트 · node · python · java · AutoHotkey 등)는 거부한다. 인자에 사용자 폴더 · 임시 폴더의 경로가 있으면 거부한다. 환경 변수는 허용 목록만 알려진 폴더 값으로 확장한다.
 - **자식 환경**: 제거 프로그램에는 최소 · 고정 환경 블록을 준다. 시스템 PATH, `SystemRoot` 등, 관리자 · SYSTEM만 쓸 수 있는 TEMP(`%ProgramData%\Sweeply\UninstallTemp`, `%SystemRoot%\Temp`는 PC에 따라 Users가 자식을 지울 수 있어 쓰지 않음)만 넣고, 사용자 환경 변수는 넣지 않는다. 현재 디렉터리는 고정한 exe 폴더다. 도우미 자신의 환경도 시작할 때 같은 값으로 바꾼다.
 - **도우미 자기 보호**: 링커 `/DEPENDENTLOADFLAG:0x800`, 시작하자마자 `SetDefaultDllDirectories(System32)`, P/Invoke는 `DefaultDllImportSearchPaths(System32)`를 쓰고 지연 로드는 없다. 그래서 자기 폴더의 DLL을 읽지 않는다. 시작할 때 자기 exe와 폴더가 링크가 아닌지 확인하고, 옆에 DLL · `.local` · 매니페스트 · 설정 파일이 있으면 5로 끝난다(CI가 `version.dll`을 심어 확인). 부모 PID가 같은 폴더의 실행 파일이 아니면 요청을 받지 않는다. 앱은 UAC 창이 뜨는 동안 도우미 파일과 폴더를 핸들로 고정한다.
-- **남는 위험**: 도우미는 사용자 범위 설치라 사용자가 쓸 수 있는 폴더(`%LOCALAPPDATA%\Programs\Sweeply`)에 있다. 같은 사용자 권한의 악성 프로세스가 UAC를 띄우기 **전에** `sweeply-elevate.exe` 자체를 바꿔치기하고 사용자가 UAC에서 '예'를 누르면 막을 수 없다. 특히 표준 사용자가 관리자 암호를 입력하는 PC에서는 실제 권한 상승이 된다. 관리자 아닌 앱은 관리자 전용 위치에 복사할 수 없으므로 실행 직전 복사로는 해결되지 않는다. 정식 배포 전에 도우미를 Program Files(관리자만 쓰기)에 설치하거나 서명된 서비스 · 예약 작업으로 옮겨야 한다. 코드 서명은 UAC 표시에만 도움이 된다(바꿔치기한 exe도 똑같이 '알 수 없는 게시자'로 보인다). 그때까지는 UAC 창의 프로그램 이름과 위치(`…\Programs\Sweeply\sweeply-elevate.exe`)를 확인하라고 안내한다.
+- **남는 위험**: 도우미는 사용자 범위 설치라 사용자가 쓸 수 있는 폴더(`%LOCALAPPDATA%\Programs\Sweeply`)에 있다. 같은 사용자 권한의 악성 프로세스가 UAC를 띄우기 **전에** `sweeply-elevate.exe` 자체를 바꿔치기하고 사용자가 UAC에서 '예'를 누르면 막을 수 없다. 특히 표준 사용자가 관리자 암호를 입력하는 PC에서는 실제 권한 상승이 된다. 관리자 아닌 앱은 관리자 전용 위치에 복사할 수 없으므로 실행 직전 복사로는 해결되지 않는다. 정식 배포 전에 도우미를 Program Files(관리자만 쓰기)에 설치하거나 서명된 서비스 · 예약 작업으로 옮겨야 한다. 코드 서명은 UAC 표시에만 도움이 된다(바꿔치기한 exe도 똑같이 '알 수 없는 게시자'로 보인다). 그때까지는 UAC 창의 프로그램 이름(`sweeply-elevate`. 서명 없는 exe에 Windows가 파일 이름과 파일 설명 중 무엇을 보일지는 문서로 정해져 있지 않아 파일 설명도 `Sweeply 관리자 도우미`로 맞추고 앱은 둘 다 안내한다), 게시자(알 수 없음)와 위치(`…\Programs\Sweeply\sweeply-elevate.exe`)를 확인하라고 안내한다.
 
 ### 시험
 

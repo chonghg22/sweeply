@@ -109,6 +109,24 @@ public sealed record LeftoverScanResult
     public IReadOnlySet<string> DefaultSelection => Items.Where(i => i.SelectedByDefault).Select(i => i.Id).ToHashSet();
 }
 
+/// <summary>
+/// 고른 흔적의 용량. <see cref="Cleaner.CleanLeftovers"/>처럼 위 폴더를 먼저 옮기고 그 안의 항목은 함께 간 것으로 보므로,
+/// 고른 폴더 안에 든 항목은 다시 더하지 않는다. 고를 수 없는(막힌) 상위 폴더는 넘기지 않아야 한다 — 그 안의 항목은 따로 센다.
+/// </summary>
+public static class LeftoverSizes
+{
+    /// <summary>실제로 따로 옮겨지는 파일 · 폴더(고른 다른 폴더 안에 든 것과 레지스트리는 뺌)</summary>
+    public static IReadOnlyList<LeftoverItem> Outermost(IEnumerable<LeftoverItem> selected)
+    {
+        var roots = new List<LeftoverItem>();
+        foreach (var item in selected.Where(i => !i.IsRegistry && i.Blocked is null).OrderBy(i => i.Location.Length))
+            if (!roots.Any(r => PathSyntax.IsSameOrUnder(item.Location, r.Location))) roots.Add(item);
+        return roots;
+    }
+
+    public static long Total(IEnumerable<LeftoverItem> selected) => Outermost(selected).Sum(i => i.Size);
+}
+
 /// <summary>남은 흔적 정리 결과(항목마다)</summary>
 public sealed record LeftoverOutcome(string Id, string Display, LeftoverKind Kind, bool RequiresAdmin, bool Done, string? Reason, long Bytes);
 

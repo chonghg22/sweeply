@@ -11,6 +11,8 @@
     <IsAotCompatible>true</IsAotCompatible>
     <ApplicationIcon>..\..\assets\icon\Sweeply.ico</ApplicationIcon>
     <Product>Sweeply 관리자 도우미</Product>
+    <!-- exe의 파일 설명(FileDescription). 앱의 UAC 안내(UacGuide)가 말하는 이름과 같아야 한다 -->
+    <AssemblyTitle>Sweeply 관리자 도우미</AssemblyTitle>
   </PropertyGroup>
   <!-- 게시(NativeAOT 단일 파일)할 때만: 시작 시 도우미 폴더에 DLL · .local 등이 있으면 거부 -->
   <PropertyGroup Condition="'$(_IsPublishing)' == 'true'">

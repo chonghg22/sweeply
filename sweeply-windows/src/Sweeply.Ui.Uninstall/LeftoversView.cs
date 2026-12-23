@@ -71,7 +71,7 @@ internal sealed class LeftoversView : UserControl
         if (adminItems.Count > 0)
         {
             int picked = adminItems.Count(i => vm.Selection.Contains(i.Id) && vm.CanSelect(i));
-            Group(vm, list, "관리자 영역", $"처음엔 꺼져 있어요 · {adminItems.Count}개 중 {picked}개 골랐어요 · {Bytes(adminItems.Where(i => vm.Selection.Contains(i.Id) && !i.IsRegistry).Sum(i => i.Size))}",
+            Group(vm, list, "관리자 영역", $"처음엔 꺼져 있어요 · {adminItems.Count}개 중 {picked}개 골랐어요 · {Bytes(LeftoverSizes.Total(vm.SelectedAdminItems))}",
                 adminItems, "admin");
         }
         Group(vm, list, "이름만 비슷", "기본으로 고르지 않았어요 · 다른 앱의 것일 수 있어 직접 확인하세요",
@@ -163,6 +163,8 @@ internal sealed class LeftoversConfirmDialog : UserControl
         var folders = sel.Where(t => t.Kind is LeftoverKind.folder or LeftoverKind.file).ToList();
         var links = sel.Where(t => t.Kind == LeftoverKind.shortcut).ToList();
         var regs = sel.Where(t => t.IsRegistry).ToList();
+        // 고른 폴더 안의 항목은 폴더와 함께 옮겨지므로 용량은 한 번만 센다(개수는 고른 항목 그대로)
+        var sized = LeftoverSizes.Outermost(sel);
         var risky = sel.Where(t => t.Confidence != LeftoverConfidence.exact || t.Warning is not null).ToList();
 
         var body = new StackPanel { Margin = new Thickness(24, 24, 24, 20) };
@@ -180,10 +182,10 @@ internal sealed class LeftoversConfirmDialog : UserControl
             into.Children.Add(r);
             into.Children.Add(Divider());
         }
-        if (folders.Count > 0) Line(table, "", "폴더 · 파일", $"{folders.Count}개", Tag("휴지통으로", "neutral"), Bytes(folders.Sum(f => f.Size)));
-        if (links.Count > 0) Line(table, "", "바로가기", $"{links.Count}개", Tag("휴지통으로", "neutral"), Bytes(links.Sum(f => f.Size)));
+        if (folders.Count > 0) Line(table, "", "폴더 · 파일", $"{folders.Count}개", Tag("휴지통으로", "neutral"), Bytes(sized.Where(t => t.Kind != LeftoverKind.shortcut).Sum(t => t.Size)));
+        if (links.Count > 0) Line(table, "", "바로가기", $"{links.Count}개", Tag("휴지통으로", "neutral"), Bytes(sized.Where(t => t.Kind == LeftoverKind.shortcut).Sum(t => t.Size)));
         if (regs.Count > 0) Line(table, "", "레지스트리 키", $"{regs.Count}개", Tag(".reg 백업 후 삭제", "neutral"), "—");
-        var total = Row(null, T("모두 합쳐", "BodyStrong"), T(Bytes(sel.Where(t => !t.IsRegistry).Sum(t => t.Size)), "SizeText", 16), 0);
+        var total = Row(null, T("모두 합쳐", "BodyStrong"), T(Bytes(vm.SelectedBytes), "SizeText", 16), 0);
         total.Margin = new Thickness(14, 10, 14, 10);
         table.Children.Add(total);
         body.Children.Add(new Border { Child = table, CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), ClipToBounds = true }
@@ -201,7 +203,7 @@ internal sealed class LeftoversConfirmDialog : UserControl
         var admins = vm.SelectedAdminItems.ToList();
         if (admins.Count > 0)
             body.Children.Add(InfoBar($"관리자 영역 {admins.Count}개는 관리자 도우미가 정리해요.",
-                "‘정리하기’를 누르면 Windows 확인 창(UAC)이 한 번 떠요. 도우미에게는 항목 번호(ID)만 넘기고, 도우미가 그 자리에서 다시 찾아 맞는 것만 정리해요. ‘아니요’를 누르면 관리자 항목은 그대로 둬요.", "caution"));
+                "‘정리하기’를 누르면 Windows 확인 창(UAC)이 한 번 떠요. " + UacGuide.HowToCheck + " 도우미에게는 항목 번호(ID)만 넘기고, 도우미가 그 자리에서 다시 찾아 맞는 것만 정리해요. ‘아니요’를 누르면 관리자 항목은 그대로 둬요.", "caution"));
         body.Children.Add(InfoBar("", "파일 · 바로가기는 휴지통으로 옮겨요. 휴지통에 넣을 수 없는 파일(너무 큼 · 휴지통 꺼짐 등)은 지우지 않고 건너뛰어요. 레지스트리 키는 .reg로 백업한 뒤 지우고, 백업에 실패하면 그 키는 지우지 않아요.", "neutral"));
         var ok = admins.Count > 0
             ? Btn("정리하기 (관리자 확인 1번)", AppListView.ShieldGlyph, accent: true, click: () => _ = vm.ConfirmCleanAsync())

@@ -85,6 +85,7 @@ public sealed class AppServices
     private void ShowAppInUninstall(string name)
     {
         var vm = AppRemoval;
+        vm.SetFilter(AppFilter.All);
         vm.SetSearch(name);
         void Pick()
         {

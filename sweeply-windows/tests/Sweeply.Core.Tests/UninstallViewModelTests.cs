@@ -95,6 +95,113 @@ public class UninstallViewModelTests
         Assert.DoesNotContain(scan.Items, item => item.RequiresAdmin);
     }
 
+    /// <summary>목록만 있는 엔진(파일 · 레지스트리를 건드리지 않음)</summary>
+    private sealed class ListEngine(params AppEntry[] apps) : IUninstallEngine
+    {
+        public Task<AppInventoryResult> ListAppsAsync() => Task.FromResult(new AppInventoryResult { ScannedAt = DateTimeOffset.Now, Apps = apps });
+        public UninstallPlan Plan(AppEntry a) => new() { App = a, Kind = a.UninstallKind, DisplayCommand = "x", Executable = "x" };
+        public Task<UninstallResult> RunAsync(UninstallPlan plan, Action<LaunchedProcess>? started, CancellationToken stop) => throw new NotSupportedException();
+        public RemovalVerdict Check(AppEntry a) => RemovalVerdict.stillInstalled;
+        public Task<LeftoverScanResult> ScanAsync(AppEntry a) => throw new NotSupportedException();
+        public Task<LeftoverCleanReport> CleanUserAsync(LeftoverScanResult scan, IReadOnlySet<string> ids) => throw new NotSupportedException();
+        public void OpenRecycleBin() { }
+        public void OpenFolder(string path) { }
+    }
+
+    private static AppEntry App(string name, AppSource source = AppSource.win32User, UninstallKind kind = UninstallKind.executable) =>
+        new() { Id = name, Name = name, Source = source, UninstallKind = kind };
+
+    [Fact]
+    public async Task SearchAndFilterNeverLeaveAHiddenAppSelected()
+    {
+        var vm = new UninstallViewModel(new ListEngine(App("Alpha"), App("Beta"), App("Beta Two"), App("Locked", kind: UninstallKind.none),
+            App("Store", AppSource.msix, UninstallKind.msixPackage)));
+        await vm.RefreshAsync();
+        Assert.Equal("Alpha", vm.Selected!.Name);
+
+        vm.AskUninstall();
+        Assert.Equal(UninstallViewModel.Dialog.ConfirmUninstall, vm.OpenDialog);
+        vm.SetSearch("beta"); // 고른 앱이 빠지면 보이는 첫 앱으로, 이전 앱을 묻던 확인 창은 닫는다
+        Assert.Equal("Beta", vm.Selected!.Name);
+        Assert.Equal("Beta", vm.Plan!.App.Name);
+        Assert.Equal(UninstallViewModel.Dialog.None, vm.OpenDialog);
+
+        vm.Select(vm.Apps.Single(a => a.Name == "Beta Two"));
+        vm.SetSearch("beta t"); // 아직 보이면 그대로
+        Assert.Equal("Beta Two", vm.Selected!.Name);
+        vm.SetSearch("");
+        Assert.Equal("Beta Two", vm.Selected!.Name);
+
+        vm.SetSearch("없는 앱"); // 맞는 앱이 없으면 해제
+        Assert.Null(vm.Selected);
+        Assert.Null(vm.Plan);
+        vm.AskUninstall();
+        Assert.Equal(UninstallViewModel.Dialog.None, vm.OpenDialog);
+        vm.SetSearch("locked"); // 제거할 수 없는 앱을 저절로 고르지 않는다
+        Assert.Null(vm.Selected);
+        vm.SetSearch("");
+        Assert.Equal("Alpha", vm.Selected!.Name);
+
+        vm.SetFilter(AppFilter.Store);
+        Assert.Equal("Store", vm.Selected!.Name);
+        await vm.RefreshAsync("Alpha"); // 다시 읽어도 보이지 않는 앱은 고르지 않는다
+        Assert.Equal("Store", vm.Selected!.Name);
+    }
+
+    [Fact]
+    public async Task SizeBeforeCleaningEqualsWhatIsMoved()
+    {
+        using var app = new FakeApp(FakeApp.BuiltExe(@"tests\Sweeply.FakeUninstaller", "Sweeply.FakeUninstaller.exe"));
+        // 같은 게시자의 다른 앱이 없어야 게시자 폴더도 이 앱 것(기본 선택)이 된다
+        Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(app.Roots.UserSoftware + @"\Microsoft\Windows\CurrentVersion\Uninstall\" + FakeApp.SyncProductCode);
+        var vm = new UninstallViewModel(new TestEngine(app));
+        await vm.RefreshAsync();
+        vm.Select(vm.Apps.Single(a => a.ProductCode == FakeApp.ProductCode));
+        vm.AskUninstall();
+        await vm.StartUninstallAsync();
+        // 게시자 폴더와 그 안의 앱 폴더가 둘 다 골라져 있다
+        var parent = vm.SelectedItems.Single(i => i.Location == app.Local("Lumen Labs"));
+        var child = vm.SelectedItems.Single(i => i.Location == app.Local(@"Lumen Labs\Lumen Notes"));
+        Assert.True(child.Size >= 23000);
+        long before = vm.SelectedBytes;
+        var low = vm.SelectedItems.Single(i => i.Location == app.P(@"AppData\LocalLow\Lumen Labs\Lumen Notes")); // LocalLow의 게시자 폴더도 골라져 있다
+        Assert.Equal(vm.SelectedItems.Where(i => !i.IsRegistry).Sum(i => i.Size) - child.Size - low.Size, before);
+        vm.Toggle(parent.Id, false); // 부모를 빼면 자식만
+        Assert.Equal(before - parent.Size + child.Size, vm.SelectedBytes);
+        vm.Toggle(parent.Id, true);
+        vm.AskClean();
+        await vm.ConfirmCleanAsync();
+        Assert.All(vm.Outcomes, o => Assert.True(o.Done, o.Reason));
+        Assert.Equal(before, vm.UserReport!.TrashedBytes);
+    }
+
+    [Fact]
+    public void BlockedParentsDoNotSwallowTheirChildrenInTheSize()
+    {
+        static LeftoverItem Item(string path, long size, string? blocked = null, LeftoverKind kind = LeftoverKind.folder) => new()
+        {
+            Id = path, Kind = kind, Location = path, Display = path, Confidence = LeftoverConfidence.exact, Reason = "", Size = size, Blocked = blocked,
+        };
+        var parent = Item(@"C:\x\Pub", 100);
+        var child = Item(@"C:\x\pub\App", 60);
+        var similar = Item(@"C:\x\Pub2", 7);
+        var key = Item(@"HKCU\Software\Pub", 999, kind: LeftoverKind.registryKey);
+        Assert.Equal(107, LeftoverSizes.Total([child, parent, similar, key]));
+        Assert.Equal(67, LeftoverSizes.Total([child, parent with { Blocked = "막힘" }, similar, key]));
+    }
+
+    [Fact]
+    public void UacGuideNamesMatchTheHelperExe()
+    {
+        string exe = FakeApp.BuiltExe(@"src\Sweeply.Elevate", Sweeply.Core.Elevation.HelperLauncher.HelperFileName);
+        var info = System.Diagnostics.FileVersionInfo.GetVersionInfo(exe);
+        Assert.Equal(UacGuide.Description, info.FileDescription);
+        Assert.Equal(UacGuide.FileName, Path.GetFileNameWithoutExtension(exe));
+        Assert.Contains(UacGuide.FileName, UacGuide.HowToCheck);
+        Assert.Contains(UacGuide.Description, UacGuide.HowToCheck);
+        Assert.Contains("알 수 없음", UacGuide.HowToCheck);
+    }
+
     [Fact]
     public async Task GuidanceOnlyAppsCannotBeStarted()
     {

@@ -14,6 +14,12 @@
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <VersionFile>$(MSBuildThisFileDirectory)..\VERSION</VersionFile>
     <Version Condition="Exists('$(VersionFile)')">$([System.IO.File]::ReadAllText('$(VersionFile)').Trim())</Version>
+    <!--
+      미리보기 표시 버전(설정 › 앱의 DisplayVersion · 앱의 설정 화면): 0.4.0-preview.3. 정식 릴리스에서는 비운다.
+      어셈블리 · 파일 버전과 MCP가 알리는 버전은 VERSION 그대로이고, 업데이트 확인은 '-' 앞만 비교한다.
+    -->
+    <SweeplyPreview>preview.3</SweeplyPreview>
+    <InformationalVersion Condition="'$(SweeplyPreview)' != ''">$(Version)-$(SweeplyPreview)</InformationalVersion>
   </PropertyGroup>
 
   <!-- 지우기 · 옮기기 API 금지(규칙 1). src 아래 프로젝트에만 건다. 시험은 임시 폴더 정리에 써야 한다. -->

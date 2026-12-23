@@ -49,6 +49,33 @@ public class IconTests
         Assert.Equal("/Sweeply;component/Assets/Sweeply.ico", Brand.IconPath);
     }
 
+    /// <summary>build-zip.ps1이 넣는 파일 = install.ps1이 기대하는 파일 = CI가 산출물로 올리는 파일</summary>
+    [Fact]
+    public void InstallerZipAndCiArtifactsHoldTheSameFiles()
+    {
+        static string[] Names(string text) => [.. System.Text.RegularExpressions.Regex.Matches(text, @"[\w-]+\.exe").Select(m => m.Value).Distinct().Order(StringComparer.Ordinal)];
+        static string Line(string text, string start) => text.Split('\n').Single(l => l.TrimStart().StartsWith(start, StringComparison.Ordinal));
+        var expected = Names(Line(File.ReadAllText(Path.Combine(Root(), "install.ps1")), "$names = @("));
+        Assert.Equal(["Sweeply.exe", "sweeply-elevate.exe", "sweeply-mcp.exe"], expected);
+        Assert.Equal(expected, Names(Line(File.ReadAllText(Path.Combine(Root(), "tools", "local-preview", "build-zip.ps1")), "$payload = @(")));
+        string ci = File.ReadAllText(Path.Combine(Root(), "..", ".github", "workflows", "windows.yml"));
+        Assert.Equal(expected, Names(string.Join('\n', ci.Split('\n').Where(l => l.TrimStart().StartsWith("path: ", StringComparison.Ordinal)))));
+    }
+
+    /// <summary>표시 버전은 미리보기 번호까지 보이고, install.ps1이 받아 주는 꼴이며, 업데이트 확인은 정식 같은 버전을 새것으로 보지 않는다</summary>
+    [Fact]
+    public void PreviewVersionIsShownAndDoesNotTriggerAnUpdate()
+    {
+        string version = File.ReadAllText(Path.Combine(Root(), "..", "VERSION")).Trim();
+        string shown = Sweeply.App.Services.AppInfo.Version;
+        Assert.Equal(version + "-preview.3", shown);
+        Assert.Matches(@"^\d+(\.\d+){1,3}([-.][0-9A-Za-z.-]+)?$", shown);
+        Assert.False(Sweeply.App.Services.AppInfo.IsNewer("v" + version, shown));
+        Assert.True(Sweeply.App.Services.AppInfo.IsNewer("v99.0.0", shown));
+        _ = new System.Net.Http.Headers.ProductInfoHeaderValue("Sweeply-Windows", shown); // User-Agent로 쓸 수 있는 꼴
+        Assert.Equal(Version.Parse(version), new Version(typeof(Brand).Assembly.GetName().Version!.ToString(3)));
+    }
+
     [Fact]
     public void InstallerPointsShortcutAndAppsListAtTheExeIcon()
     {
