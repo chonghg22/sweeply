@@ -38,6 +38,11 @@ public sealed partial class LeftoverScanner
         public bool IncludeAdmin { get; init; } = true;
         /// <summary>폴더 크기를 잰다(정리 직전 재확인에서는 끌 수 있다)</summary>
         public bool Measure { get; init; } = true;
+        /// <summary>
+        /// 제거 프로그램이 없거나 고장 난 앱(아직 목록에 있음)의 흔적 찾기. 그 앱 키의 제거 프로그램 파일이 정말 없을 때만
+        /// <see cref="LeftoverScanResult.CleanableAsBroken"/>가 되고, 남은 Uninstall 키도 흔적으로 보여 준다.
+        /// </summary>
+        public bool BrokenApp { get; init; }
     }
 
     public LeftoverScanResult Scan(AppIdentity app, Options? options = null)
@@ -46,7 +51,8 @@ public sealed partial class LeftoverScanner
         var sw = Stopwatch.StartNew();
         var inventory = _inventory();
         var verdict = Presence(app, inventory);
-        var ctx = new Context(this, app, inventory, options);
+        bool broken = options.BrokenApp && verdict == RemovalVerdict.stillInstalled && IsBroken(app);
+        var ctx = new Context(this, app, inventory, options) { Broken = broken };
         if (ctx.NameKeys.Count == 0)
         {
             ctx.Skip(app.Name, "앱 이름이 너무 짧거나 일반적이라 남은 흔적을 찾지 않음");
@@ -62,6 +68,21 @@ public sealed partial class LeftoverScanner
             ScanRegistry(ctx);
         }
         var items = ctx.Finish();
+        // 서비스 · 드라이버 판정은 찾은 범위(사용자만 · 관리자만)와 상관없이 같아야 한다 — 정리 직전 재확인도 같은 결론을 내게
+        var folderSource = options is { IncludeUser: true, IncludeAdmin: true } || ctx.NameKeys.Count == 0 ? items
+            : Scan(app, options with { IncludeUser = true, IncludeAdmin = true, Measure = false }).Items;
+        var services = ServicesOf(folderSource, ctx.InstallLocation ?? ValidInstallHint(app));
+        if (services.Count > 0)
+        {
+            string why = $"이 앱의 서비스 · 드라이버({string.Join(", ", services.Take(2))}{(services.Count > 2 ? " …" : "")})가 아직 등록돼 있어 폴더는 정리하지 않아요";
+            items = items.Select(i => i.Kind is LeftoverKind.folder or LeftoverKind.file ? i with { Blocked = why } : i).ToList();
+        }
+        // 지금 살아 있는(제거 프로그램이 있는) 다른 설치의 폴더 · 키는 정리하지 않는다. 요청의 이름 · 게시자 · 키 이름을 조금 바꿔
+        // 다른 앱을 '제거됨'처럼 보이게 해도, 그 앱의 설치 폴더 · 제거 프로그램 폴더 · 이름 키에는 닿지 못한다.
+        var live = LiveOtherInstalls(app, inventory);
+        if (live.Count > 0) items = items.Select(i => BlockIfLive(i, live)).ToList();
+        // 막힌 항목을 품은 상위 항목(게시자 공용 폴더 · 키)도 막는다 — 상위를 지우면 막힌 하위까지 함께 지워지므로
+        items = BlockParentsOfBlocked(items);
         return new LeftoverScanResult
         {
             App = app,
@@ -70,7 +91,95 @@ public sealed partial class LeftoverScanner
             Items = items,
             Skipped = ctx.Skips,
             Elapsed = sw.Elapsed,
+            CleanableAsBroken = broken,
+            RegisteredServices = services,
         };
+    }
+
+    /// <summary>살아 있는 다른 설치 하나: 이름 키 · 설치 폴더 · 제거 프로그램 폴더(레지스트리에서 다시 읽은 사실)</summary>
+    internal sealed record LiveInstall(string Display, IReadOnlyList<string> NameKeys, IReadOnlyList<string> Folders);
+
+    /// <summary>
+    /// 요청한 키(출처 + 키 이름)를 뺀 Uninstall 기록 가운데 지금 살아 있는 것(<see cref="IsAlive"/>). 요청 값은 믿지 않고 레지스트리 기록만 쓴다.
+    /// </summary>
+    internal List<LiveInstall> LiveOtherInstalls(AppIdentity app, AppInventoryResult inventory)
+    {
+        var list = new List<LiveInstall>();
+        string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        bool IsRoot(string p) => p.TrimEnd('\\').Length <= 3 || _env.Roots.Any(r => string.Equals(r.Path, p, StringComparison.OrdinalIgnoreCase))
+                                 || PathSyntax.IsSameOrUnder(p, windows);
+        foreach (var r in inventory.UninstallRecords)
+        {
+            if (app.Source != AppSource.msix && r.Source == app.Source && string.Equals(r.KeyName, app.KeyName, StringComparison.OrdinalIgnoreCase)) continue;
+            if (string.IsNullOrWhiteSpace(r.DisplayName) || !IsAlive(r)) continue;
+            var folders = new List<string>();
+            if (r.InstallLocation is { } il && PathSyntax.TryNormalize(il.Trim().Trim('"'), out var n, out _) && !IsRoot(n)) folders.Add(n);
+            if (r.UninstallString is { } cmd)
+            {
+                // 따옴표 없는 공백 경로 · rundll32 대상까지 실제 파일 위치로(그냥 나누면 C:\Program 처럼 잘려 빠진다)
+                if (AppInventory.ResolveUninstallTarget(cmd) is (UninstallTargetState.Exists, { } target)
+                    && PathSyntax.TryNormalize(target, out var exe, out _) && Path.GetDirectoryName(exe) is { } dir && !IsRoot(dir))
+                    folders.Add(dir);
+            }
+            list.Add(new LiveInstall(r.DisplayName.Trim(), AppNames.NameKeys(r.DisplayName, r.Publisher), folders));
+        }
+        return list;
+    }
+
+    private static List<LeftoverItem> BlockParentsOfBlocked(List<LeftoverItem> items)
+    {
+        var blocked = items.Where(i => i.Blocked is not null).ToList();
+        if (blocked.Count == 0) return items;
+        return items.Select(i =>
+        {
+            if (i.Blocked is not null) return i;
+            var inner = blocked.FirstOrDefault(b => b.IsRegistry == i.IsRegistry && b.Location.Length > i.Location.Length
+                && b.Location.StartsWith(i.Location.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase));
+            return inner is null ? i : i with { Blocked = $"안에 정리하지 않는 항목({inner.Display})이 있어 함께 정리하지 않아요" };
+        }).ToList();
+    }
+
+    private static LeftoverItem BlockIfLive(LeftoverItem i, List<LiveInstall> live)
+    {
+        if (i.Blocked is not null) return i;
+        foreach (var l in live)
+        {
+            if (i.Kind is LeftoverKind.folder or LeftoverKind.file
+                && l.Folders.Any(f => PathSyntax.IsSameOrUnder(f, i.Location) || PathSyntax.IsSameOrUnder(i.Location, f)))
+                return i with { Blocked = $"지금 설치된 {l.Display}의 폴더와 겹쳐 정리하지 않아요" };
+            if (i.IsRegistry && l.NameKeys.Contains(AppNames.Compact(i.Location.Split('\\')[^1])))
+                return i with { Blocked = $"지금 설치된 {l.Display}의 레지스트리 키라 정리하지 않아요" };
+            if (i.Kind is LeftoverKind.folder && l.NameKeys.Contains(AppNames.Compact(Path.GetFileName(i.Location))))
+                return i with { Blocked = $"지금 설치된 {l.Display}의 데이터 폴더라 정리하지 않아요" };
+        }
+        return i;
+    }
+
+    /// <summary>폴더 항목 · 설치 폴더 안을 실행 파일로 쓰는 서비스 · 드라이버 이름</summary>
+    private List<string> ServicesOf(IReadOnlyList<LeftoverItem> items, string? installLocation)
+    {
+        var folders = items.Where(i => i.Kind is LeftoverKind.folder or LeftoverKind.file).Select(i => i.Location).ToList();
+        if (installLocation is not null) folders.Add(installLocation);
+        if (folders.Count == 0) return [];
+        IReadOnlyList<ServiceImage> all;
+        try { all = _env.Services(); }
+        catch (Exception) { return []; }
+        return all.Where(s => folders.Any(s.IsUnder)).Select(s => s.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    private static string? ValidInstallHint(AppIdentity app) =>
+        app.InstallLocation is { } il && PathSyntax.TryNormalize(il.Trim().Trim('"'), out var n, out _) && n.Length > 3 ? n : null;
+
+    /// <summary>
+    /// 고장 난 설치: 그 앱의 Uninstall 키가 아직 있고, 제거 명령의 실행 파일(.exe 절대 경로)이 없다.
+    /// (MSI · 해석이 필요한 명령은 고장으로 보지 않는다 — Windows 설정이나 msiexec가 처리할 수 있다.)
+    /// </summary>
+    public bool IsBroken(AppIdentity app)
+    {
+        if (app.Source == AppSource.msix || app.KeyName is not { Length: > 0 } key) return false;
+        if (AppInventory.ReadOne(_env.Registry, app.Source, key) is not { } rec) return false;
+        if (!string.Equals(rec.DisplayName?.Trim(), app.Name, StringComparison.Ordinal)) return false;
+        return AppInventory.MissingUninstaller(rec);
     }
 
     // ---- 앱이 정말 사라졌는지 ----
@@ -98,8 +207,13 @@ public sealed partial class LeftoverScanner
         var (kind, _) = AppInventory.ClassifyUninstall(r.UninstallString, r.WindowsInstaller == 1);
         if (kind == UninstallKind.executable) return true;
         if (kind == UninstallKind.msiexec) return MsiInstalled(AppInventory.ProductCodeOf(r.KeyName, r.UninstallString));
-        // 해석할 수 없는 명령: 설치 폴더가 남아 있으면 설치된 것으로 본다(보수적으로)
-        return !string.IsNullOrWhiteSpace(r.InstallLocation) && Directory.Exists(r.InstallLocation.Trim().Trim('"'));
+        // 셸 없이 실행할 수 없는 명령(따옴표 없는 공백 경로 · rundll32 · 스크립트 …)도 실제 대상 파일을 찾아 본다.
+        // 있으면 살아 있음, 해석이 불확실하면 살아 있음(정리 거부 쪽). 대상이 없다고 확실할 때만 설치 폴더로 판단한다.
+        return AppInventory.ResolveUninstallTarget(r.UninstallString).State switch
+        {
+            UninstallTargetState.Missing => !string.IsNullOrWhiteSpace(r.InstallLocation) && Directory.Exists(r.InstallLocation.Trim().Trim('"')),
+            _ => true,
+        };
     }
 
     private static bool MsiInstalled(string? productCode)
@@ -128,6 +242,8 @@ public sealed partial class LeftoverScanner
         public readonly Dictionary<string, Candidate> Candidates = new(StringComparer.OrdinalIgnoreCase);
         public readonly List<LeftoverSkip> Skips = [];
         public readonly PathGuard UserGuard, AdminGuard;
+        /// <summary>고장 난 앱의 흔적 찾기(제거 프로그램이 없음을 다시 확인함)</summary>
+        public bool Broken { get; init; }
 
         public Context(LeftoverScanner owner, AppIdentity app, AppInventoryResult inventory, Options options)
         {
@@ -527,7 +643,7 @@ public sealed partial class LeftoverScanner
                 && (ctx.App.Version is null || string.Equals(rec.DisplayVersion?.Trim(), ctx.App.Version, StringComparison.OrdinalIgnoreCase))
                 && (ctx.App.ProductCode is null || string.Equals(AppInventory.ProductCodeOf(rec.KeyName, rec.UninstallString),
                     ctx.App.ProductCode, StringComparison.OrdinalIgnoreCase))
-                && !IsAlive(rec))
+                && (!IsAlive(rec) || ctx.Broken))
                 AddKey(ctx, u, LeftoverConfidence.exact, ctx.App.ProductCode is not null ? "제품 코드 일치 · 제거 뒤에도 남은 Uninstall 키" : "제거 뒤에도 남은 Uninstall 키");
         }
         if (ctx.Options.IncludeUser) ScanClasses(ctx);

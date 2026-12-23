@@ -7,6 +7,7 @@
     <Project Path="src/Sweeply.Connect/Sweeply.Connect.csproj" />
     <Project Path="src/Sweeply.Connect.Wpf/Sweeply.Connect.Wpf.csproj" />
     <Project Path="src/Sweeply.Ui.Uninstall/Sweeply.Ui.Uninstall.csproj" />
+    <Project Path="src/Sweeply.Elevate/Sweeply.Elevate.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Sweeply.App.Tests/Sweeply.App.Tests.csproj" />

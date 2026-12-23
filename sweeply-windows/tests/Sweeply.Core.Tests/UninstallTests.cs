@@ -702,7 +702,7 @@ public class ElevationTests
     {
         if (Environment.GetEnvironmentVariable("SWEEPLY_TEST_ELEVATED") != "1") Assert.Skip("관리자 시험은 명시적으로 켰을 때만 실행");
         Assert.True(IsElevated(), "관리자 시험에는 관리자 러너가 필요함");
-        string helper = FakeApp.BuiltExe(@"src\Sweeply.Elevate", "sweeply-elevate.exe");
+        string helper = HelperNextToTests();
         var client = new ElevationClient(args => LaunchedProcess.Start(helper, args), ElevationPipe.AdminOnlySddl);
         // 이 PC에 없는 앱 + 위조 ID → 도우미가 다시 찾고 거부
         var fakeScan = new LeftoverScanResult
@@ -739,6 +739,97 @@ public class ElevationTests
     }
 
     internal static bool IsElevated() => new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+
+    /// <summary>
+    /// 실제 도우미는 부모(앱)가 같은 폴더의 실행 파일일 때만 일한다. 그래서 빌드된 도우미를 이 시험 프로세스 옆(bin)에 복사해 띄운다.
+    /// </summary>
+    internal static string HelperNextToTests()
+    {
+        string src = Path.GetDirectoryName(FakeApp.BuiltExe(@"src\Sweeply.Elevate", "sweeply-elevate.exe"))!;
+        foreach (var f in Directory.EnumerateFiles(src, "sweeply-elevate.*"))
+            File.Copy(f, Path.Combine(AppContext.BaseDirectory, Path.GetFileName(f)), overwrite: true);
+        string helper = Path.Combine(AppContext.BaseDirectory, "sweeply-elevate.exe");
+        // 도우미가 시작하며 하는 점검을 여기서 먼저 해 보고, 실패하면 이유를 남긴다(도우미는 종료 코드만 남긴다)
+        Assert.Null(HelperIntegrity.Check(helper, singleFile: false));
+        var (root, why) = AdminFolders.EnsureWithReason(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Sweeply");
+        Assert.True(root is not null, why);
+        var (temp, why2) = AdminFolders.EnsureWithReason(root!, "UninstallTemp");
+        Assert.True(temp is not null, why2);
+        Assert.NotNull(AdminFolders.RegistryBackup());
+        return helper;
+    }
+
+    /// <summary>
+    /// CI(관리자 러너) 전용 종단 시험: 가짜 앱을 시험용으로 <b>컴퓨터 전체 설치</b>(실제 Program Files 폴더 + 실제 HKLM Uninstall 키
+    /// <c>SweeplyTestFixture-…</c>)한 뒤, 실제 도우미 exe가 HKLM을 다시 읽어 만든 명령으로 제거하고, 남은 관리자 흔적(HKLM 키)을
+    /// 항목 ID만으로 정리하는지 본다. 이 PC의 다른 앱은 건드리지 않고, 끝나면 만든 것을 모두 지운다.
+    /// </summary>
+    [Fact]
+    public async Task RealHelperUninstallsAMachineWideFixture_CIOnly()
+    {
+        if (Environment.GetEnvironmentVariable("SWEEPLY_TEST_ELEVATED") != "1") Assert.Skip("관리자 시험은 명시적으로 켰을 때만 실행");
+        Assert.True(IsElevated(), "관리자 시험에는 관리자 러너가 필요함");
+        string id = Guid.NewGuid().ToString("N")[..8];
+        string name = $"Lumen Fixture {id}";
+        string keyName = "SweeplyTestFixture-" + id;
+        string uninstallKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + keyName;
+        string dataKey = @"SOFTWARE\" + name;
+        string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), name);
+        using var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+        try
+        {
+            string tool = Path.Combine(dir, "uninstall");
+            Directory.CreateDirectory(tool);
+            string fakeDir = Path.GetDirectoryName(FakeUninstaller())!;
+            foreach (var f in Directory.EnumerateFiles(fakeDir, "Sweeply.FakeUninstaller.*")) File.Copy(f, Path.Combine(tool, Path.GetFileName(f)));
+            string main = Path.Combine(dir, "sweeply-fixture-main.exe");
+            File.WriteAllText(main, "main");
+            Directory.CreateDirectory(Path.Combine(dir, "plugins"));
+            File.WriteAllText(Path.Combine(dir, @"plugins\left.dll"), new string('l', 4096));
+            using (var k = hklm.CreateSubKey(uninstallKey))
+            {
+                k.SetValue("DisplayName", name);
+                k.SetValue("Publisher", "Lumen Labs Test");
+                k.SetValue("InstallLocation", dir);
+                k.SetValue("UninstallString", $"\"{Path.Combine(tool, "Sweeply.FakeUninstaller.exe")}\" --machine-key \"{uninstallKey}\" --main \"{main}\" --wait 0");
+            }
+            using (var k = hklm.CreateSubKey(dataKey)) k.SetValue("Edition", "test");
+
+            var env = LeftoverEnvironment.Current;
+            var entry = AppInventory.Scan(SoftwareRoots.Real, includeMsix: false).Apps.Single(a => a.KeyName == keyName);
+            Assert.True(entry.IsMachineWide);
+            var plan = new Uninstaller(env).Plan(entry);
+            Assert.True(plan.RequiresAdmin, plan.Note);
+            Assert.True(plan.CanRun, plan.Note);
+            var client = new ElevationClient(args => LaunchedProcess.Start(HelperNextToTests(), args), ElevationPipe.AdminOnlySddl);
+            AdminUninstallStarted? started = null;
+            var result = await new Uninstaller(env).RunAdminAsync(plan, client, s => started = s, TestContext.Current.CancellationToken);
+            Assert.True(result.Status == UninstallStatus.Removed, $"{result.Status}: {result.Message}");
+            Assert.NotNull(started);
+            Assert.False(File.Exists(main));
+            using (var gone = hklm.OpenSubKey(uninstallKey)) Assert.Null(gone);
+
+            var scan = new LeftoverScanner(env).Scan(AppIdentity.From(entry));
+            var reg = Assert.Single(scan.Items, i => i.RequiresAdmin && i.IsRegistry && i.Display == @"HKLM\SOFTWARE\" + name);
+            var folder = Assert.Single(scan.Items, i => i.RequiresAdmin && i.Location.Equals(dir, StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(reg.Id, scan.DefaultSelection);
+            var cleaned = await client.CleanAsync(scan, new HashSet<string> { reg.Id, folder.Id }, TestContext.Current.CancellationToken);
+            Assert.True(cleaned.Status == AdminCleanStatus.Done, cleaned.Message);
+            Assert.True(cleaned.Report!.Outcomes.Single(o => o.Id == reg.Id).Done);
+            using (var gone = hklm.OpenSubKey(dataKey)) Assert.Null(gone);
+            Assert.True(File.Exists(cleaned.Report.BackupPath));
+            // 폴더는 휴지통으로만(비대화형 러너면 휴지통을 쓰지 않고 건너뜀). 조용한 영구 삭제는 없다.
+            var f2 = cleaned.Report.Outcomes.Single(o => o.Id == folder.Id);
+            Assert.True(f2.Done || Directory.Exists(dir), f2.Reason);
+            Assert.Empty(cleaned.Report.PermanentlyDeleted);
+        }
+        finally
+        {
+            hklm.DeleteSubKeyTree(uninstallKey, throwOnMissingSubKey: false);
+            hklm.DeleteSubKeyTree(dataKey, throwOnMissingSubKey: false);
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+    }
 }
 
 internal static class RegLinks

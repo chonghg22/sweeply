@@ -46,7 +46,8 @@ if ($fixture) {
 
 $link = Join-Path $startMenu 'Sweeply.lnk'
 $installedScript = Join-Path $program 'install.ps1'
-$names = @('Sweeply.exe', 'sweeply-mcp.exe')
+# sweeply-elevate.exe is the administrator helper. It runs elevated only when Sweeply starts it through UAC; installing needs no administrator.
+$names = @('Sweeply.exe', 'sweeply-mcp.exe', 'sweeply-elevate.exe')
 $app = Join-Path $program $names[0]
 $stagedLink = Join-Path $program 'Sweeply.lnk'
 
@@ -291,7 +292,7 @@ try {
         try {
             # Never stop a running Sweeply. Ask the user to close it instead.
             if (Get-RunningSweeply) {
-                throw 'Sweeply or sweeply-mcp is running from the installation folder. Close Sweeply (and any AI app using sweeply-mcp), then run the installer again.'
+                throw 'Sweeply, sweeply-mcp or sweeply-elevate is running from the installation folder. Close Sweeply (and any AI app using sweeply-mcp), then run the installer again.'
             }
             New-SweeplyShortcut $newLink
             [IO.Directory]::CreateDirectory($backup) | Out-Null

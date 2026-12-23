@@ -28,11 +28,19 @@ public sealed partial class LaunchedProcess : IDisposable
     /// <summary>
     /// <paramref name="exe"/>를 셸 없이 띄운다. <paramref name="arguments"/>는 명령 줄 뒷부분 그대로(실행 파일이 직접 해석한다).
     /// </summary>
-    public static LaunchedProcess Start(string exe, string arguments)
+    public static LaunchedProcess Start(string exe, string arguments) => Start(exe, arguments, null, null);
+
+    /// <summary>
+    /// 환경 블록(<see cref="Elevation.ChildEnvironment.ToBlock"/>)과 현재 디렉터리를 고정해 띄운다(관리자 도우미가 쓰는 길).
+    /// 둘 다 null이면 이 프로세스의 환경과 exe 폴더를 쓴다.
+    /// </summary>
+    public static LaunchedProcess Start(string exe, string arguments, string? environmentBlock, string? currentDirectory)
     {
         CheckExecutable(exe);
         string cmdLine = "\"" + exe + "\"" + (arguments.Length > 0 ? " " + arguments : "");
-        string? dir = Path.GetDirectoryName(exe);
+        string? dir = currentDirectory ?? Path.GetDirectoryName(exe);
+        if (environmentBlock is not null && !environmentBlock.EndsWith("\0\0", StringComparison.Ordinal))
+            throw new ArgumentException("환경 블록 꼴이 아님", nameof(environmentBlock));
         var si = new STARTUPINFOW { cb = Marshal.SizeOf<STARTUPINFOW>() };
         var chars = (cmdLine + "\0").ToCharArray();
         bool ok;
@@ -40,8 +48,9 @@ public sealed partial class LaunchedProcess : IDisposable
         unsafe
         {
             fixed (char* p = chars)
+            fixed (char* env = environmentBlock)
                 ok = CreateProcessW(exe, p, 0, 0, false, CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | CREATE_NEW_PROCESS_GROUP,
-                    0, dir, ref si, out pi);
+                    (nint)env, dir, ref si, out pi);
         }
         if (!ok) throw new Win32Exception(Marshal.GetLastPInvokeError());
         nint job = CreateJobObjectW(0, null);
@@ -53,6 +62,28 @@ public sealed partial class LaunchedProcess : IDisposable
         ResumeThread(pi.hThread);
         CloseHandle(pi.hThread);
         return new LaunchedProcess(new SafeWaitHandle(pi.hProcess, ownsHandle: true), pi.dwProcessId, job);
+    }
+
+    /// <summary>
+    /// 이미 띄운 프로세스 핸들을 맡는다(UAC 도우미: <c>Elevation/HelperLauncher.cs</c>가 띄운 것). 관리자 프로세스는 작업 개체에 넣을 수 없어 Job이 없다.
+    /// </summary>
+    internal static LaunchedProcess Adopt(nint processHandle) =>
+        new(new SafeWaitHandle(processHandle, ownsHandle: true), GetProcessId(processHandle), 0);
+
+    /// <summary>이 프로세스의 보이는 최상위 창(UAC 창의 부모로 쓴다). 없으면 0.</summary>
+    internal static nint OwnWindow()
+    {
+        int me = Environment.ProcessId;
+        nint found = 0;
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd)) return true;
+            GetWindowThreadProcessId(hwnd, out int pid);
+            if (pid != me) return true;
+            found = hwnd;
+            return false;
+        }, 0);
+        return found;
     }
 
     private static void CheckExecutable(string exe)
@@ -92,6 +123,58 @@ public sealed partial class LaunchedProcess : IDisposable
     {
         var pids = new HashSet<int> { ProcessId };
         if (_job != 0) foreach (var p in JobProcessIds()) pids.Add(p);
+        return BringToFront(pids);
+    }
+
+    /// <summary>
+    /// PID의 보이는 창을 앞으로(관리자 도우미가 띄운 제거 프로그램 — 이 앱은 그 작업 개체를 볼 수 없어 PID만 안다).
+    /// 그 PID와 그 자손(NSIS · Inno가 다시 띄운 자식, 부모 PID로 찾음)의 창을 찾는다.
+    /// </summary>
+    public static bool BringToFront(int pid) => BringToFront(Descendants(pid));
+
+    private static unsafe HashSet<int> Descendants(int root)
+    {
+        var set = new HashSet<int> { root };
+        var pairs = new List<(int Pid, int Parent)>();
+        nint snap = CreateToolhelp32Snapshot(0x2 /* TH32CS_SNAPPROCESS */, 0);
+        if (snap == -1 || snap == 0) return set;
+        try
+        {
+            var e = new PROCESSENTRY32W { dwSize = Marshal.SizeOf<PROCESSENTRY32W>() };
+            if (Process32FirstW(snap, ref e))
+                do pairs.Add((e.th32ProcessID, e.th32ParentProcessID)); while (Process32NextW(snap, ref e));
+        }
+        finally { CloseHandle(snap); }
+        bool grew = true;
+        while (grew)
+        {
+            grew = false;
+            foreach (var (p, parent) in pairs)
+                if (set.Contains(parent) && set.Add(p)) grew = true;
+        }
+        return set;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct PROCESSENTRY32W
+    {
+        public int dwSize, cntUsage, th32ProcessID;
+        public nint th32DefaultHeapID;
+        public int th32ModuleID, cntThreads, th32ParentProcessID, pcPriClassBase, dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern nint CreateToolhelp32Snapshot(uint flags, int pid);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool Process32FirstW(nint snap, ref PROCESSENTRY32W e);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool Process32NextW(nint snap, ref PROCESSENTRY32W e);
+
+    private static bool BringToFront(HashSet<int> pids)
+    {
         nint found = 0;
         EnumWindows((hwnd, _) =>
         {
@@ -145,6 +228,15 @@ public sealed partial class LaunchedProcess : IDisposable
             finally { CloseHandle(h); }
         }
         return found.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>프로세스 실행 파일 경로(읽기만). 열 수 없으면 null.</summary>
+    internal static string? ImagePathOf(int pid)
+    {
+        nint h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (h == 0) return null;
+        try { return ImageName(h); }
+        finally { CloseHandle(h); }
     }
 
     private static unsafe string? ImageName(nint h)
@@ -233,6 +325,9 @@ public sealed partial class LaunchedProcess : IDisposable
 
     [LibraryImport("kernel32.dll")]
     private static partial uint ResumeThread(nint hThread);
+
+    [LibraryImport("kernel32.dll")]
+    private static partial int GetProcessId(nint hProcess);
 
     [LibraryImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

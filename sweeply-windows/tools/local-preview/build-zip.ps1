@@ -37,7 +37,14 @@ try {
     dotnet publish src/Sweeply.Mcp -c Release -r win-x64 -o $mcp @flags
     if ($LASTEXITCODE -ne 0) { throw "MCP publish failed ($LASTEXITCODE)." }
 
-    $payload = @((Join-Path $app 'Sweeply.exe'), (Join-Path $mcp 'sweeply-mcp.exe'))
+    # 관리자 도우미(NativeAOT, 창 없음): Sweeply.exe가 같은 폴더에서만 찾고, 도우미도 같은 폴더의 부모만 받아 준다
+    $elevate = Join-Path $out 'elevate-publish'
+    $elevateFlags = @()
+    if ($ManagedMcp) { $elevateFlags = $flags }
+    dotnet publish src/Sweeply.Elevate -c Release -r win-x64 -o $elevate @elevateFlags
+    if ($LASTEXITCODE -ne 0) { throw "sweeply-elevate.exe publish failed ($LASTEXITCODE)." }
+
+    $payload = @((Join-Path $app 'Sweeply.exe'), (Join-Path $mcp 'sweeply-mcp.exe'), (Join-Path $elevate 'sweeply-elevate.exe'))
     if (!$Fixture) { Copy-Item -LiteralPath (Join-Path $windows 'install.ps1') -Destination $out }
     Compress-Archive -LiteralPath $payload -DestinationPath $zip -CompressionLevel Fastest
     $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash

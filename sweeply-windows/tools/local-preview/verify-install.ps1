@@ -92,7 +92,7 @@ $old=Join-Path $d 'old'
 New-Item -ItemType Directory -Path (Join-Path $old 'payload') | Out-Null
 $oldScript=Join-Path $old 'install.ps1'
 [IO.File]::WriteAllText($oldScript, [IO.File]::ReadAllText($script) + "`r`n# previous preview`r`n", [Text.UTF8Encoding]::new($true))
-foreach($n in 'Sweeply.exe','sweeply-mcp.exe'){ [IO.File]::WriteAllText((Join-Path $old "payload\$n"), "previous $n") }
+foreach($n in 'Sweeply.exe','sweeply-mcp.exe','sweeply-elevate.exe'){ [IO.File]::WriteAllText((Join-Path $old "payload\$n"), "previous $n") }
 $oldZip=Join-Path $old 'Sweeply-old.zip'
 Compress-Archive -Path (Join-Path $old 'payload\*') -DestinationPath $oldZip
 $oldHash=(Get-FileHash -LiteralPath $oldZip -Algorithm SHA256).Hash
@@ -133,11 +133,12 @@ try {
     $i=& $script -Archive $zip -Sha256 $hash -PreviewId $id
     $i | Format-List | Out-File -LiteralPath (Join-Path $d 'installation.log') -Encoding utf8 -Append
     if(!$i.Upgraded){ throw 'The second installation did not report an upgrade' }
-    foreach($n in 'Sweeply.exe','sweeply-mcp.exe','install.ps1'){
+    foreach($n in 'Sweeply.exe','sweeply-mcp.exe','sweeply-elevate.exe','install.ps1'){
         if((Get-FileHash -LiteralPath (Join-Path $program $n)).Hash -ne (Get-FileHash -LiteralPath (Join-Path $expected $n)).Hash){ throw "Upgrade did not replace $n" }
     }
     $names=@(Get-ChildItem -LiteralPath $program -Force | Sort-Object Name | ForEach-Object Name) -join ','
-    if($names -ne 'install.ps1,Sweeply.exe,sweeply-mcp.exe'){ throw "Unexpected installation folder after upgrade: $names" }
+    $wanted=@('install.ps1','Sweeply.exe','sweeply-elevate.exe','sweeply-mcp.exe' | Sort-Object) -join ','
+    if($names -ne $wanted){ throw "Unexpected installation folder after upgrade: $names" }
     $record=Get-ItemProperty -LiteralPath $i.RegistryKey
     if($record.DisplayVersion -cne $version -or $i.Version -cne $version){ throw "DisplayVersion is '$($record.DisplayVersion)', expected $version" }
     if($record.InstallLocation -cne $program -or $record.DisplayName -cne 'Sweeply (local test)'){ throw 'Registry record was not refreshed' }

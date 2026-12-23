@@ -28,6 +28,8 @@ public sealed record LeftoverEnvironment
     public required IReadOnlyList<LeftoverRoot> Roots { get; init; }
     /// <summary>레지스트리 백업(.reg)을 둘 폴더(<c>%LOCALAPPDATA%\Sweeply\백업\레지스트리</c>)</summary>
     public required string BackupFolder { get; init; }
+    /// <summary>등록된 서비스 · 드라이버(읽기만). 시험은 가짜 목록을 넣는다.</summary>
+    public Func<IReadOnlyList<ServiceImage>> Services { get; init; } = ServiceRegistry.ReadImages;
 
     public IEnumerable<LeftoverRoot> UserRoots => Roots.Where(r => !r.RequiresAdmin);
     public IEnumerable<LeftoverRoot> AdminRoots => Roots.Where(r => r.RequiresAdmin);
