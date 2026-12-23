@@ -72,17 +72,19 @@ public static class ChildEnvironment
 public static class AdminFolders
 {
     /// <summary>
-    /// 제거 프로그램 TEMP: <c>%ProgramData%\Sweeply\제거 임시</c>(확인 실패 시 새 난수 이름).
+    /// 제거 프로그램 TEMP: <c>%ProgramData%\Sweeply\UninstallTemp</c>(영문 이름: 한국어가 아닌 시스템 로캘의 ANSI 제거 프로그램도 읽게)(확인 실패 시 새 난수 이름).
     /// <c>%SystemRoot%\Temp</c>는 PC에 따라 Users가 자식을 지울 수 있어(우리 폴더를 치우고 바꿔 둘 수 있음) 쓰지 않는다.
     /// </summary>
-    public static string? UninstallTemp() => Root() is { } root ? Ensure(root, "제거 임시") : null;
+    public static string? UninstallTemp() => Root() is { } root ? Ensure(root, "UninstallTemp") : null;
 
-    private static string? Root() => Ensure(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Sweeply");
+    // 프로세스에서 한 번만 정한다(사용자가 먼저 만든 Sweeply 폴더 때문에 난수 폴더로 넘어가도 TEMP · 백업이 같은 곳을 쓰고, 폴더가 여러 개 생기지 않게)
+    private static readonly Lazy<string?> RootOnce = new(() => Ensure(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Sweeply"));
+    private static string? Root() => RootOnce.Value;
 
-    /// <summary>관리자 영역 레지스트리 .reg 백업: <c>%ProgramData%\Sweeply\레지스트리 백업</c>(사용자 쓰기 위치 · 정션을 쓰지 않음)</summary>
+    /// <summary>관리자 영역 레지스트리 .reg 백업: <c>%ProgramData%\Sweeply\RegistryBackup</c>(사용자 쓰기 위치 · 정션을 쓰지 않음)</summary>
     public static string? RegistryBackup()
     {
-        return Root() is { } root ? Ensure(root, "레지스트리 백업") : null;
+        return Root() is { } root ? Ensure(root, "RegistryBackup") : null;
     }
 
     /// <summary><paramref name="parent"/> 아래 <paramref name="name"/> 폴더를 보호된 권한으로 준비한다. 쓸 수 없으면 null.</summary>

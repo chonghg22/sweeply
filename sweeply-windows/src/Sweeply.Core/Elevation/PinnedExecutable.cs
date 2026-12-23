@@ -57,7 +57,7 @@ public sealed partial class PinnedExecutable : IDisposable
             {
                 bool isFile = !folder && i == parts.Length - 1;
                 current = Path.Combine(current, parts[i]);
-                var h = CreateFileW(current, isFile ? GENERIC_READ | READ_CONTROL : FILE_READ_ATTRIBUTES | READ_CONTROL,
+                var h = CreateFileW(current, isFile ? GENERIC_READ | READ_CONTROL : FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | READ_CONTROL,
                     isFile ? FILE_SHARE_READ : FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING,
                     FILE_FLAG_OPEN_REPARSE_POINT | (isFile ? 0 : FILE_FLAG_BACKUP_SEMANTICS), 0);
                 if (h.IsInvalid)
@@ -181,6 +181,8 @@ public sealed partial class PinnedExecutable : IDisposable
     }
 
     private const uint GENERIC_READ = 0x80000000, READ_CONTROL = 0x20000, FILE_READ_ATTRIBUTES = 0x80;
+    // 폴더는 FILE_LIST_DIRECTORY(데이터 접근)까지 열어야 공유 모드 검사가 걸려 이름 바꾸기 · 삭제가 실제로 막힌다
+    private const uint FILE_LIST_DIRECTORY = 0x1;
     private const uint FILE_SHARE_READ = 1, FILE_SHARE_WRITE = 2, OPEN_EXISTING = 3;
     private const uint FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000, FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
     private const uint FILE_ATTRIBUTE_REPARSE_POINT = 0x400, FILE_ATTRIBUTE_DIRECTORY = 0x10;

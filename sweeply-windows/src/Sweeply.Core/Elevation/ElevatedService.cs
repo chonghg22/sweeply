@@ -61,11 +61,12 @@ public sealed partial class ElevatedService
         if (request.App.Source != AppSource.msix && request.App.KeyName is null) return Reject("앱의 레지스트리 키 이름이 없음");
         if (request.App.Source == AppSource.msix && request.App.PackageFamilyName is null) return Reject("스토어 앱의 패키지 이름이 없음");
         var inventory = (_inventory ?? (() => AppInventory.Scan(_env.Registry, includeMsix: _env.Registry.IsReal)))();
-        if (!request.BrokenApp && inventory.Apps.Any(a => string.Equals(a.Name, request.App.Name, StringComparison.Ordinal)
-                                                         && string.Equals(a.Publisher ?? "", request.App.Publisher ?? "", StringComparison.Ordinal)))
-            return Reject("같은 이름 · 게시자의 앱이 아직 설치돼 있어 정리하지 않음");
-
+        // 요청한 키를 뺀 나머지 기록 가운데 이름이 같고 지금 살아 있는(제거 프로그램이 있는) 설치가 있으면 거부한다.
+        // BrokenApp · 게시자 같은 요청 값은 보지 않는다(바꾸면 우회되므로). 요청한 키 자신의 고장 여부는 Presence · IsBroken이 다시 판정하고,
+        // 이름을 조금 바꾼 요청은 스캐너가 살아 있는 다른 설치의 폴더 · 키를 Blocked로 막는다.
         var scanner = new LeftoverScanner(_env, () => inventory);
+        if (scanner.LiveOtherInstalls(request.App, inventory).FirstOrDefault(l => string.Equals(l.Display, request.App.Name.Trim(), StringComparison.OrdinalIgnoreCase)) is { } alive)
+            return Reject($"같은 이름의 앱({alive.Display})이 아직 설치돼 있어 정리하지 않음");
         var fresh = scanner.Scan(request.App, new LeftoverScanner.Options
         {
             IncludeUser = false, IncludeAdmin = true, Measure = false, BrokenApp = request.BrokenApp,

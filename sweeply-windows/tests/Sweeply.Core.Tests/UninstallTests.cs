@@ -753,7 +753,7 @@ public class ElevationTests
         Assert.Null(HelperIntegrity.Check(helper, singleFile: false));
         var (root, why) = AdminFolders.EnsureWithReason(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Sweeply");
         Assert.True(root is not null, why);
-        var (temp, why2) = AdminFolders.EnsureWithReason(root!, "제거 임시");
+        var (temp, why2) = AdminFolders.EnsureWithReason(root!, "UninstallTemp");
         Assert.True(temp is not null, why2);
         Assert.NotNull(AdminFolders.RegistryBackup());
         return helper;

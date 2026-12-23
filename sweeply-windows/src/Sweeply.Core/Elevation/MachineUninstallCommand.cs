@@ -153,12 +153,18 @@ public sealed record MachineUninstallPolicy
     /// <summary>인자 안에 사용자가 쓸 수 있는 곳의 절대 경로가 있으면 그 경로</summary>
     public string? UserArgumentPath(string arguments)
     {
+        // 표기를 맞춘다: '/' → '\', 겹친 '\' 하나로. ".."가 든 경로 인자는 어디를 가리킬지 몰라 거부한다.
+        string a = arguments.Replace('/', '\\');
+        while (a.Contains("\\\\", StringComparison.Ordinal)) a = a.Replace("\\\\", "\\", StringComparison.Ordinal);
+        if (a.Contains("\\..\\", StringComparison.Ordinal) || a.Contains("\\..\"", StringComparison.Ordinal)
+            || a.Contains("\\.. ", StringComparison.Ordinal) || a.EndsWith("\\..", StringComparison.Ordinal))
+            return "..가 든 경로";
         foreach (var root in UserWritableRoots)
         {
             if (root.Length <= 3) continue;
             string r = root.TrimEnd('\\');
-            int i = arguments.IndexOf(r, StringComparison.OrdinalIgnoreCase);
-            if (i >= 0 && (i + r.Length == arguments.Length || arguments[i + r.Length] is '\\' or '"' or ' ' or '/')) return r;
+            for (int i = a.IndexOf(r, StringComparison.OrdinalIgnoreCase); i >= 0; i = a.IndexOf(r, i + 1, StringComparison.OrdinalIgnoreCase))
+                if (i + r.Length == a.Length || a[i + r.Length] is '\\' or '"' or ' ') return r;
         }
         return null;
     }

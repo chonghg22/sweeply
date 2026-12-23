@@ -77,6 +77,10 @@ public sealed partial class LeftoverScanner
             string why = $"이 앱의 서비스 · 드라이버({string.Join(", ", services.Take(2))}{(services.Count > 2 ? " …" : "")})가 아직 등록돼 있어 폴더는 정리하지 않아요";
             items = items.Select(i => i.Kind is LeftoverKind.folder or LeftoverKind.file ? i with { Blocked = why } : i).ToList();
         }
+        // 지금 살아 있는(제거 프로그램이 있는) 다른 설치의 폴더 · 키는 정리하지 않는다. 요청의 이름 · 게시자 · 키 이름을 조금 바꿔
+        // 다른 앱을 '제거됨'처럼 보이게 해도, 그 앱의 설치 폴더 · 제거 프로그램 폴더 · 이름 키에는 닿지 못한다.
+        var live = LiveOtherInstalls(app, inventory);
+        if (live.Count > 0) items = items.Select(i => BlockIfLive(i, live)).ToList();
         return new LeftoverScanResult
         {
             App = app,
@@ -88,6 +92,50 @@ public sealed partial class LeftoverScanner
             CleanableAsBroken = broken,
             RegisteredServices = services,
         };
+    }
+
+    /// <summary>살아 있는 다른 설치 하나: 이름 키 · 설치 폴더 · 제거 프로그램 폴더(레지스트리에서 다시 읽은 사실)</summary>
+    internal sealed record LiveInstall(string Display, IReadOnlyList<string> NameKeys, IReadOnlyList<string> Folders);
+
+    /// <summary>
+    /// 요청한 키(출처 + 키 이름)를 뺀 Uninstall 기록 가운데 지금 살아 있는 것(<see cref="IsAlive"/>). 요청 값은 믿지 않고 레지스트리 기록만 쓴다.
+    /// </summary>
+    internal List<LiveInstall> LiveOtherInstalls(AppIdentity app, AppInventoryResult inventory)
+    {
+        var list = new List<LiveInstall>();
+        string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        bool IsRoot(string p) => p.TrimEnd('\\').Length <= 3 || _env.Roots.Any(r => string.Equals(r.Path, p, StringComparison.OrdinalIgnoreCase))
+                                 || PathSyntax.IsSameOrUnder(p, windows);
+        foreach (var r in inventory.UninstallRecords)
+        {
+            if (app.Source != AppSource.msix && r.Source == app.Source && string.Equals(r.KeyName, app.KeyName, StringComparison.OrdinalIgnoreCase)) continue;
+            if (string.IsNullOrWhiteSpace(r.DisplayName) || !IsAlive(r)) continue;
+            var folders = new List<string>();
+            if (r.InstallLocation is { } il && PathSyntax.TryNormalize(il.Trim().Trim('"'), out var n, out _) && !IsRoot(n)) folders.Add(n);
+            if (r.UninstallString is { } cmd)
+            {
+                var args = Win32.SplitCommandLine(Environment.ExpandEnvironmentVariables(cmd.Trim()));
+                if (args.Length > 0 && Path.IsPathFullyQualified(args[0]) && PathSyntax.TryNormalize(args[0], out var exe, out _)
+                    && Path.GetDirectoryName(exe) is { } dir && !IsRoot(dir))
+                    folders.Add(dir);
+            }
+            list.Add(new LiveInstall(r.DisplayName.Trim(), AppNames.NameKeys(r.DisplayName, r.Publisher), folders));
+        }
+        return list;
+    }
+
+    private static LeftoverItem BlockIfLive(LeftoverItem i, List<LiveInstall> live)
+    {
+        if (i.Blocked is not null) return i;
+        foreach (var l in live)
+        {
+            if (i.Kind is LeftoverKind.folder or LeftoverKind.file
+                && l.Folders.Any(f => PathSyntax.IsSameOrUnder(f, i.Location) || PathSyntax.IsSameOrUnder(i.Location, f)))
+                return i with { Blocked = $"지금 설치된 {l.Display}의 폴더와 겹쳐 정리하지 않아요" };
+            if (i.IsRegistry && l.NameKeys.Contains(AppNames.Compact(i.Location.Split('\\')[^1])))
+                return i with { Blocked = $"지금 설치된 {l.Display}의 레지스트리 키라 정리하지 않아요" };
+        }
+        return i;
     }
 
     /// <summary>폴더 항목 · 설치 폴더 안을 실행 파일로 쓰는 서비스 · 드라이버 이름</summary>

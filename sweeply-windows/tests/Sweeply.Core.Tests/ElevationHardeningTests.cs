@@ -53,6 +53,26 @@ public class ElevationHardeningTests
     }
 
     [Fact]
+    public void PinnedFolderCannotBeRenamedOrDeletedUntilReleased()
+    {
+        string root = TempDir("pinfolder");
+        try
+        {
+            string folder = Path.Combine(root, "Admin");
+            Directory.CreateDirectory(folder);
+            var (pin, error) = PinnedExecutable.Open(folder, checkAcl: false, folder: true);
+            Assert.Null(error);
+            using (pin)
+            {
+                Assert.ThrowsAny<IOException>(() => Directory.Move(folder, folder + "2"));
+                Assert.ThrowsAny<IOException>(() => Directory.Delete(folder));
+            }
+            Directory.Move(folder, folder + "2");
+        }
+        finally { FakeApp.SafeDeleteTree(root); }
+    }
+
+    [Fact]
     public void JunctionAnywhereInThePathIsRefused()
     {
         string root = TempDir("pinlink");
@@ -182,8 +202,8 @@ public class ElevationHardeningTests
     [Fact]
     public void ChildEnvironmentBlockIsSortedAndTerminated()
     {
-        var env = ChildEnvironment.Build(@"C:\ProgramData\Sweeply\제거 임시");
-        Assert.Equal(@"C:\ProgramData\Sweeply\제거 임시", env["TEMP"]);
+        var env = ChildEnvironment.Build(@"C:\ProgramData\Sweeply\UninstallTemp");
+        Assert.Equal(@"C:\ProgramData\Sweeply\UninstallTemp", env["TEMP"]);
         Assert.False(env.ContainsKey("USERPROFILE"));
         Assert.False(env.ContainsKey("LOCALAPPDATA"));
         Assert.Equal(Environment.GetFolderPath(Environment.SpecialFolder.Windows), env["SystemRoot"]);
@@ -239,7 +259,7 @@ public class ElevationHardeningTests
         string pd = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
         var (root, why2) = AdminFolders.EnsureWithReason(pd, "Sweeply");
         Assert.True(root is not null, why2);
-        var (temp, why) = AdminFolders.EnsureWithReason(root!, "제거 임시");
+        var (temp, why) = AdminFolders.EnsureWithReason(root!, "UninstallTemp");
         Assert.True(temp is not null, why);
         Assert.Equal(temp, AdminFolders.UninstallTemp());
         Assert.NotNull(AdminFolders.RegistryBackup());
@@ -269,6 +289,9 @@ public class ElevationHardeningTests
     [InlineData("AutoHotkey64.exe", "u.ahk")]
     [InlineData("unins000.exe", "/script C:\\Users\\me\\AppData\\Local\\Temp\\evil.py")]
     [InlineData("unins000.exe", "/LOG=\"C:\\Users\\me\\x.log\"")]
+    [InlineData("unins000.exe", "/LOG=C:/Users/me/x.log")]                       // '/' 표기
+    [InlineData("unins000.exe", "/LOG=C:\\\\Users\\me\\x.log")]                // 겹친 '\'
+    [InlineData("unins000.exe", "/LOG=C:\\ProgramData\\u\\..\\..\\Users\\me\\a")] // '..'로 빠져나가기
     public void LaunchersAndUserWritablePathsInArgumentsAreRefused(string exeName, string args)
     {
         string pf = @"C:\Program Files";
@@ -314,5 +337,79 @@ public class ElevationHardeningTests
         Assert.Contains("TokenImpersonationLevel.Identification", src);
         _ = TokenImpersonationLevel.Identification;
         _ = Registry.CurrentUser;
+    }
+
+    // ---- 재확인(pr18-recheck.md) A · B ----
+
+    private static (ElevationReply Reply, string Folder, string Key) ForgedClean(FakeApp app, AppIdentity forged)
+    {
+        var real = AppIdentity.From(AppInventory.Scan(app.Roots, false).Apps.Single(a => a.Name == FakeApp.StudioName));
+        // 정상 질의로 찾은 Lumen Studio의 관리자 항목 ID(공격자도 위치에서 ID를 계산할 수 있다)
+        string folder = Path.Combine(app.ProgramFiles, "Lumen Studio");
+        string folderId = LeftoverScanner.MakeId(LeftoverKind.folder, folder);
+        string key = app.Roots.MachineSoftware + @"\Lumen Labs\Lumen Studio";
+        string keyId = LeftoverScanner.MakeId(LeftoverKind.registryKey, @"HKCU\" + key);
+        _ = real;
+        var svc = new ElevatedService(app.Env, null, new FakeTrasher(Path.Combine(app.Base, "bin")));
+        var reply = svc.Handle(new ElevationRequest { Session = "s", App = forged, ItemIds = [folderId, keyId], BrokenApp = forged.KeyName == "Fake" }, "s");
+        return (reply, folder, key);
+    }
+
+    [Theory]
+    [InlineData(true, false)]   // 가짜 키 이름 + BrokenApp=true
+    [InlineData(false, true)]   // 가짜 키 이름 + 게시자 변조
+    [InlineData(true, true)]    // 둘 다 + 이름도 살짝 바꿈
+    public void ForgedKeyCannotCleanAnInstalledAppsFolderOrKey(bool broken, bool alterPublisherAndName)
+    {
+        using var app = new FakeApp(FakeUninstaller());
+        app.AddMachineApp(FakeUninstaller());
+        var studio = AppIdentity.From(AppInventory.Scan(app.Roots, false).Apps.Single(a => a.Name == FakeApp.StudioName));
+        var forged = studio with { KeyName = broken ? "Fake" : "Fake2", ProductCode = null };
+        if (alterPublisherAndName) forged = forged with { Publisher = "Lumen Labs", Name = alterPublisherAndName && broken ? "Lumen Studio" : forged.Name };
+        var (reply, folder, key) = ForgedClean(app, forged);
+        Assert.True(Directory.Exists(folder), reply.Error);
+        Assert.True(app.KeyExists(RegistryHive.CurrentUser, key), reply.Error);
+        Assert.True(File.Exists(app.StudioExe));
+        if (reply.Accepted) Assert.All(reply.Outcomes, o => Assert.False(o.Done, o.Display));
+        // 이름이 같으면 요청부터 거부한다
+        if (!(alterPublisherAndName && broken)) Assert.Contains("아직 설치", reply.Error);
+    }
+
+    [Fact]
+    public void BrokenAppWithoutInstallLocationCanStillHaveItsAdminLeftoversCleaned()
+    {
+        using var app = new FakeApp(FakeUninstaller());
+        app.AddMachineApp(FakeUninstaller());
+        using (var k = Registry.CurrentUser.OpenSubKey(app.StudioUninstallKey!, writable: true)!)
+        {
+            k.SetValue("UninstallString", $"\"{Path.Combine(app.Base, "gone", "unins000.exe")}\" /S");
+            k.DeleteValue("InstallLocation");
+        }
+        var entry = AppInventory.Scan(app.Roots, false).Apps.Single(a => a.Name == FakeApp.StudioName);
+        // 앱 쪽 판정: 제거 프로그램도 설치 폴더도 없으면 '제거됨'(키만 남음) → BrokenApp=false로 보낸다
+        var scan = new LeftoverScanner(app.Env).Scan(AppIdentity.From(entry));
+        Assert.Equal(RemovalVerdict.removed, scan.Verdict);
+        var admin = scan.Items.Where(i => i.RequiresAdmin && i.Blocked is null && i.Confidence == LeftoverConfidence.exact).ToList();
+        var uninstallKey = Assert.Single(admin, i => i.IsRegistry && i.Display.EndsWith(FakeApp.StudioCode));
+        var svc = new ElevatedService(app.Env, null, new FakeTrasher(Path.Combine(app.Base, "bin")));
+        var reply = svc.Handle(new ElevationRequest { Session = "s", App = scan.App, ItemIds = admin.Select(i => i.Id).ToList() }, "s");
+        Assert.True(reply.Accepted, reply.Error);
+        Assert.True(reply.Outcomes.Single(o => o.Id == uninstallKey.Id).Done, reply.Outcomes.Single(o => o.Id == uninstallKey.Id).Reason);
+        Assert.False(app.KeyExists(RegistryHive.CurrentUser, app.StudioUninstallKey!));
+        Assert.False(Directory.Exists(Path.Combine(app.ProgramData, @"Lumen Labs\Lumen Studio")));
+    }
+
+    [Fact]
+    public void LiveOtherInstallFoldersAndKeysAreBlockedInTheUserFlowToo()
+    {
+        using var app = new FakeApp(FakeUninstaller());
+        app.AddMachineApp(FakeUninstaller());
+        // 다른 앱(설치된 Lumen Studio)과 이름이 비슷한 질의: 그 설치 폴더 · 이름 키는 막힘
+        var probe = new AppIdentity { Name = "Lumen Studio", Publisher = FakeApp.Publisher, Source = AppSource.win32Machine64, KeyName = "Gone" };
+        var scan = new LeftoverScanner(app.Env).Scan(probe);
+        Assert.All(scan.Items.Where(i => i.Location.Equals(Path.Combine(app.ProgramFiles, "Lumen Studio"), StringComparison.OrdinalIgnoreCase)
+                                         || i.Display == @"HKLM\SOFTWARE\Lumen Labs\Lumen Studio"),
+            i => Assert.Contains("지금 설치된", i.Blocked));
+        Assert.DoesNotContain(scan.DefaultSelection, id => scan.Item(id)!.Blocked is not null);
     }
 }
