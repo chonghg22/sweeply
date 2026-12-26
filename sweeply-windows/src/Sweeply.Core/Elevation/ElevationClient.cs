@@ -91,7 +91,7 @@ public sealed partial class ElevationClient
             server.Dispose();
             throw new Refused("권한 요청을 거절했어요", declined: true);
         }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or FileNotFoundException or ArgumentException)
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or FileNotFoundException or ArgumentException or InvalidDataException)
         {
             server.Dispose();
             throw new Refused($"관리자 도우미를 실행하지 못함: {e.Message}");

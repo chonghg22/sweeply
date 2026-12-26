@@ -11,7 +11,8 @@ namespace Sweeply.Core.Elevation;
 /// <item>NativeAOT 단일 파일일 때 폴더에 DLL · <c>.local</c>(DotLocal 리디렉션) · 매니페스트 · 설정 파일이 있으면 거부(심어 둔 것으로 본다).</item>
 /// <item>자기 exe와 경로의 폴더가 정션 · 링크가 아닌지 핸들로 확인한다.</item>
 /// </list>
-/// 남는 위험: 같은 사용자 권한의 공격자가 도우미 exe 자체를 바꿔치기하고 사용자가 UAC에 동의하면 막을 수 없다(README 안전 절).
+/// 바꿔치기한 exe는 스스로를 점검하지 않으므로, 도우미 exe 자체의 확인은 앱이 UAC 전에 한다(<see cref="HelperLauncher"/>의 해시).
+/// 남는 위험: 앱 본체까지 바꾸거나 악성 프로그램이 자기 UAC 창을 직접 띄우는 경우(README 안전 절).
 /// </summary>
 public static partial class HelperIntegrity
 {
