@@ -178,8 +178,9 @@ public struct JunkScanner: Sendable {
                 var targets: [URL] = []
                 var found = false
                 for path in def.paths {
-                    guard isUsableRoot(path) else { continue }
-                    claimed.append(path.standardizedFileURL.path)
+                    guard isUsableRoot(path), let real = PathGuard.unlinkedRealPath(path.path) else { continue }
+                    // 디스크에 적힌 표기로 적어 둔다. 대소문자만 다른 폴더(예: homebrew)가 사용자 캐시로 또 나오지 않게.
+                    claimed.append(URL(fileURLWithPath: real).standardizedFileURL.path)
                     if let list = contents(of: path) {
                         found = true
                         targets += list
