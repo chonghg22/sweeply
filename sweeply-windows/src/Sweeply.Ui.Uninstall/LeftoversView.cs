@@ -117,7 +117,11 @@ internal sealed class LeftoversView : UserControl
                 IsThreeState = true, IsChecked = on == 0 ? false : on == selectable.Count ? true : null, IsEnabled = selectable.Count > 0,
                 VerticalAlignment = VerticalAlignment.Center, MinWidth = 0, Padding = new Thickness(0),
             };
-            all.Click += (_, _) => vm.ToggleAdminGroup(on < selectable.Count);
+            // 화면 읽기 프로그램의 Toggle은 Click 없이 IsChecked만 바꾼다. 상태가 바뀌는 모든 길에서 고른 목록을 맞춘다.
+            RoutedEventHandler toggled = (_, _) => vm.ToggleAdminGroup(on < selectable.Count);
+            all.Checked += toggled;
+            all.Unchecked += toggled;
+            all.Indeterminate += toggled;
             System.Windows.Automation.AutomationProperties.SetName(all, "관리자 영역 모두 고르기");
             header = Row(all, header, vm.AdminAvailable ? ShieldTag("정리할 때 확인 창이 한 번 더 떠요") : Tag("관리자 도우미 없음", "neutral"), 12);
         }
@@ -130,7 +134,8 @@ internal sealed class LeftoversView : UserControl
             bool can = vm.CanSelect(t);
             bool on = can && vm.Selection.Contains(t.Id);
             var check = new CheckBox { IsChecked = on, IsEnabled = can, VerticalAlignment = VerticalAlignment.Center, MinWidth = 0, Padding = new Thickness(0) };
-            check.Click += (_, _) => vm.Toggle(t.Id, check.IsChecked == true);
+            check.Checked += (_, _) => vm.Toggle(t.Id, true);
+            check.Unchecked += (_, _) => vm.Toggle(t.Id, false);
             System.Windows.Automation.AutomationProperties.SetName(check, t.Display);
             var name = H(Glyph(LeftoverText.KindGlyph(t.Kind), 14, "TextFillColorSecondaryBrush").M(0, 0, 8, 0),
                 T(t.Display, "Body").Also(x => { x.TextWrapping = TextWrapping.NoWrap; x.TextTrimming = TextTrimming.CharacterEllipsis; x.MaxWidth = 560; }));

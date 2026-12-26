@@ -20,6 +20,10 @@
   <ItemGroup>
     <!-- 엔진 시험의 임시 폴더 · 가짜 프로필 · 가짜 휴지통을 그대로 쓴다 -->
     <Compile Include="..\Sweeply.Core.Tests\TestSupport.cs" Link="TestSupport.cs" />
+    <!-- 남은 흔적 화면 시험의 가짜 앱(임시 폴더 + HKCU 시험 키) -->
+    <Compile Include="..\TestKit\FakeApp.cs" Link="TestKit\FakeApp.cs" />
+    <!-- 빌드 순서만(가짜 앱의 제거 프로그램) -->
+    <ProjectReference Include="..\Sweeply.FakeUninstaller\Sweeply.FakeUninstaller.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

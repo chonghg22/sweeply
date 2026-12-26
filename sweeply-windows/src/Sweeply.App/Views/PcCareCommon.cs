@@ -192,16 +192,20 @@ public abstract class PcPage : UserControl, IDetachable
         return InfoBar(n.Title, n.Message, n.Kind, actions).M(0, 0, 0, 14);
     }
 
-    /// <summary>켬/끔 스위치. 바꿀 수 없으면 막고 이유 꼬리표를 앞에 둔다. 누르면 화면 값은 그대로 두고 뷰모델에 부탁한다.</summary>
+    /// <summary>켬/끔 스위치. 바꿀 수 없으면 막고 이유 꼬리표를 앞에 둔다. 바꾸려 하면(누르기 · 키보드 · 자동화 Toggle) 화면 값은 그대로 두고 뷰모델에 부탁한다.</summary>
     protected static FrameworkElement SwitchCell(ToggleEntry e, bool busy, Func<bool, Task> set)
     {
         var state = T(e.IsOn ? "켬" : "끔", "Secondary", 12.5).VCenter().M(0, 0, 10, 0);
         var sw = Switch(e.IsOn, enabled: e.CanToggle && !busy).Named($"{e.Name} {(e.IsOn ? "끄기" : "켜기")}");
-        sw.Click += async (_, _) =>
+        // Click이 아니라 상태 변경을 듣는다: 화면 읽기 프로그램의 Toggle은 Click 없이 IsChecked만 바꾼다
+        async void Requested(object sender, RoutedEventArgs args)
         {
+            if (sw.IsChecked == e.IsOn) return; // 아래에서 되돌려 놓을 때
             sw.IsChecked = e.IsOn; // 실제 값은 엔진이 바꾼 뒤 다시 스캔해서 그린다
             await set(!e.IsOn);
-        };
+        }
+        sw.Checked += Requested;
+        sw.Unchecked += Requested;
         var cell = H(state, sw);
         if (e.LockTag is { } tag)
         {
