@@ -70,6 +70,74 @@ struct DeletionSafetyTests {
         #expect(report.skipped.allSatisfy { $0.reason.contains("다른 볼륨") }, "\(report.skipped)")
     }
 
+    /// 스캔에 나온 폴더 자체가 볼륨이 붙은 자리인 맥. 지울 대상은 그 볼륨 안의 항목이라 부모와 볼륨이 같다.
+    @Test func 캐시_폴더_자체에_붙은_다른_볼륨은_지우지_않는다() throws {
+        let t = try TempDir()
+        let loc = try makeFakeHome(t)
+        let image = try DiskImage(in: t, name: "whole", mountAt: "home/Library/Caches/com.mount.app")
+        defer { image.detach() }
+        let file = image.mountPoint.appendingPathComponent("keep.txt")
+        let nested = image.mountPoint.appendingPathComponent("folder/keep.txt")
+        let link = image.mountPoint.appendingPathComponent("link")
+        try FileManager.default.createDirectory(at: nested.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("볼륨 안의 파일".utf8).write(to: file)
+        try Data("볼륨 안의 파일".utf8).write(to: nested)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+
+        let result = try JunkScanner(locations: loc).scan()
+        let report = Cleaner(locations: loc, trasher: ForbiddenTrasher())
+            .clean(itemIDs: ["userCaches:~/Library/Caches/com.mount.app"], in: result)
+
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        #expect(FileManager.default.fileExists(atPath: nested.path))
+        #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) != nil)
+        #expect(report.processedCount == 0)
+        #expect(report.skipped.contains { $0.reason.contains("다른 볼륨") }, "\(report.skipped)")
+    }
+
+    /// 대소문자를 구분하지 않는 볼륨에서 폴더 이름의 표기만 다른 맥.
+    /// "주의" 폴더가 "안전" 사용자 캐시로도 나오면 고르지 않아도 지워진다.
+    @Test func 표기만_다른_주의_폴더가_안전_캐시로_또_나오지_않는다() throws {
+        let t = try TempDir()
+        try t.file("home/Library/Caches/homebrew/downloads/pkg.tar.gz", bytes: 30_000)
+        try t.file("home/Library/Caches/google/chrome/blob", bytes: 30_000)
+        try t.file("home/Library/Caches/google/other/blob", bytes: 30_000)
+        try #require(t.exists("home/Library/Caches/Homebrew"), "대소문자를 구분하지 않는 볼륨이어야 한다")
+        let result = try JunkScanner(locations: UserLocations(home: t.url.appendingPathComponent("home"), applicationFolders: [])).scan()
+
+        #expect(result.item(id: "developerCaches:homebrew")?.safety == .caution)
+        #expect(result.item(id: "userCaches:~/Library/Caches/homebrew") == nil, "\(result.items.map(\.id))")
+        let google = try #require(result.item(id: "userCaches:~/Library/Caches/google"))
+        #expect(google.targets.map { ($0 as NSString).lastPathComponent } == ["other"])
+    }
+
+    /// Finder 별칭은 심볼릭 링크가 아니라 보통 파일이다. 별칭만 지우고 원본은 그대로 둔다.
+    @Test func Finder_별칭은_별칭만_지우거나_옮긴다() throws {
+        let t = try TempDir()
+        let loc = try makeFakeHome(t)
+        let outside = try t.dir("outside/folder")
+        try t.file("outside/folder/keep.txt")
+        let bookmark = try outside.bookmarkData(options: .suitableForBookmarkFile, includingResourceValuesForKeys: nil, relativeTo: nil)
+        let cached = loc.caches.appendingPathComponent("com.example.app/alias")
+        let download = try t.dir("home/Downloads").appendingPathComponent("alias")
+        for alias in [cached, download] {
+            try URL.writeBookmarkData(bookmark, to: alias)
+            try #require(try alias.resourceValues(forKeys: [.isAliasFileKey]).isAliasFile == true)
+        }
+        let before = snapshot(t.url.appendingPathComponent("outside"))
+
+        let result = try JunkScanner(locations: loc).scan()
+        let trasher = FakeTrasher(trashDir: t.url.appendingPathComponent("FakeTrash"))
+        let cleaner = Cleaner(locations: loc, trasher: trasher)
+        let report = cleaner.clean(itemIDs: ["userCaches:~/Library/Caches/com.example.app"], in: result)
+        #expect(report.skippedCount == 0, "\(report.skipped)")
+        #expect(cleaner.remove([download], mode: .moveToTrash).processedCount == 1)
+
+        #expect(!t.exists("home/Library/Caches/com.example.app/alias"))
+        #expect(!t.exists("home/Downloads/alias"))
+        #expect(snapshot(t.url.appendingPathComponent("outside")) == before)
+    }
+
     @Test func 스캔_뒤_폴더가_링크로_바뀌면_지우지_않는다() throws {
         let t = try TempDir()
         let loc = try makeFakeHome(t)
