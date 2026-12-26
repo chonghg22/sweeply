@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
     Sweeply 앱(WPF, .NET 10 Fluent 테마). 게시는 자체 포함 단일 exe:
-      dotnet publish src/Sweeply.App -p:PublishProfile=win-x64
+      dotnet publish src/Sweeply.App -p:PublishProfile=win-x64 -p:SweeplyHelperPath=<먼저 게시한 sweeply-elevate.exe의 절대 경로>
     지우기 · 휴지통은 Sweeply.Core의 Cleaner만 한다(이 프로젝트에도 금지 API 분석기가 걸린다).
   -->
   <PropertyGroup>
@@ -38,4 +38,19 @@
     <ProjectReference Include="..\..\tests\Sweeply.App.InstalledFixture\Sweeply.App.InstalledFixture.csproj" />
     <Compile Include="..\..\tests\Sweeply.App.InstalledFixture\InstalledPreview.cs" Link="InstalledPreview.cs" />
   </ItemGroup>
+  <!--
+    함께 배포할 관리자 도우미의 SHA-256을 앱에 넣는다(HelperLauncher가 UAC를 띄우기 전에 확인). 도우미를 먼저 게시하고, 서명한다면 서명까지 마친 파일을 준다.
+  -->
+  <Target Name="EmbedHelperHash" BeforeTargets="GetAssemblyAttributes" Condition="'$(SweeplyHelperPath)' != ''">
+    <Error Condition="!Exists('$(SweeplyHelperPath)')" Text="SweeplyHelperPath에 도우미가 없음(절대 경로로 준다): $(SweeplyHelperPath)" />
+    <GetFileHash Files="$(SweeplyHelperPath)" Algorithm="SHA256" HashEncoding="hex">
+      <Output TaskParameter="Hash" PropertyName="_SweeplyHelperSha256" />
+    </GetFileHash>
+    <ItemGroup>
+      <AssemblyMetadata Include="SweeplyHelperSha256" Value="$(_SweeplyHelperSha256)" />
+    </ItemGroup>
+  </Target>
+  <Target Name="RequireHelperHashToPublish" BeforeTargets="PrepareForPublish" Condition="'$(SweeplyHelperPath)' == ''">
+    <Error Text="게시하려면 먼저 게시한 sweeply-elevate.exe를 -p:SweeplyHelperPath=절대경로 로 준다(앱이 도우미 해시를 확인하지 못하는 배포본 방지)." />
+  </Target>
 </Project>

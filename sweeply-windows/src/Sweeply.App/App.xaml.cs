@@ -1,17 +1,23 @@
 using System.Windows;
 using Sweeply.App.Shell;
+using Sweeply.Core.Elevation;
 
 namespace Sweeply.App;
 
 /// <summary>
 /// Sweeply 앱. 인자(선택): <c>--theme light|dark</c>(기본은 Windows 설정을 따름), <c>--page home|scan|large|apps|ai|settings|…</c>(Pages.All의 Key).
-/// 경로를 받는 인자는 없다.
+/// <c>--check-helper</c>는 창 · UAC 없이 옆의 관리자 도우미가 이 앱과 함께 빌드한 것인지만 보고 종료 코드로 알린다(배포 점검). 경로를 받는 인자는 없다.
 /// </summary>
 public partial class App : Application
 {
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (e.Args is ["--check-helper"])
+        {
+            Shutdown(HelperLauncher.CheckInstalled());
+            return;
+        }
         // 처리하지 못한 예외로 앱이 꺼지지 않게: 기록하고 알린다. 정리는 뷰모델 안에서만 시작되므로 새로 시작하는 것은 없다.
         DispatcherUnhandledException += (_, args) =>
         {

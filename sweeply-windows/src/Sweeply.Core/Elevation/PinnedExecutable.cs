@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
+using System.Security.Cryptography;
 using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
 
@@ -32,6 +33,16 @@ public sealed partial class PinnedExecutable : IDisposable
         _handles = handles;
         FinalPath = finalPath;
         Directory = Path.GetDirectoryName(finalPath)!;
+    }
+
+    /// <summary>고정한 exe의 SHA-256. 경로를 다시 열지 않고 <b>고정한 그 핸들</b>에서 읽으므로, 쥐고 있는 동안 실행되는 내용과 같다.</summary>
+    internal byte[] Sha256()
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = new byte[128 * 1024];
+        long offset = 0;
+        for (int n; (n = RandomAccess.Read(_handles[^1], buffer, offset)) > 0; offset += n) hash.AppendData(buffer, 0, n);
+        return hash.GetHashAndReset();
     }
 
     public void Dispose()
