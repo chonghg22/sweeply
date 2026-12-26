@@ -60,6 +60,21 @@ public struct LargeFileScanner: Sendable {
         }
     }
 
+    /// 열거할 때 빼는 규칙은 `root` 아래에만 걸리므로, `root` 자신과 그 위(홈까지)는 여기서 본다.
+    private var isSkippedRoot: Bool {
+        guard let realRoot = PathGuard.realPath(root.path), let realHome = PathGuard.realPath(home.path) else { return false }
+        if excluded.compactMap({ PathGuard.realPath($0.path) }).contains(where: { realRoot == $0 || realRoot.hasPrefix($0 + "/") }) {
+            return true
+        }
+        guard realRoot.hasPrefix(realHome + "/") else { return false }
+        var folder = URL(fileURLWithPath: realHome, isDirectory: true)
+        for name in realRoot.dropFirst(realHome.count).split(separator: "/") {
+            folder.appendPathComponent(String(name), isDirectory: true)
+            if (try? folder.resourceValues(forKeys: [.isPackageKey]))?.isPackage == true { return true }
+        }
+        return false
+    }
+
     public func scan(
         progress: @Sendable (ScanProgress) -> Void = { _ in },
         isCancelled: @Sendable () -> Bool = { false }
@@ -80,6 +95,7 @@ public struct LargeFileScanner: Sendable {
         isCancelled: @Sendable () -> Bool = { false },
         onEvent: @Sendable (LargeFileScanEvent) -> Void
     ) throws -> LargeFileScanResult {
+        if isSkippedRoot { throw SkippedRootError(folder: tildePath(root, home: home)) }
         let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey,
                                       .totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .fileSizeKey,
                                       .contentModificationDateKey]
