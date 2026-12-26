@@ -17,7 +17,7 @@ namespace Sweeply.App.Tests;
 /// 실제 WPF 창을 띄워 모든 페이지 · 확인 창을 한 번씩 그려 본다(가짜 엔진, 파일 시스템 안 건드림).
 /// 확인 창이 열려 있는 동안에는 정리가 시작되지 않고, Esc · 취소면 아무것도 지우지 않는지 확인한다.
 /// </summary>
-public class UiSmokeTests
+public partial class UiSmokeTests
 {
     [Fact]
     public void AllPagesRenderAndConfirmDialogGuardsCleaning()
@@ -149,6 +149,7 @@ public class UiSmokeTests
                     Assert.Empty(engine.Cleaned);
                     w.Close();
                     await AppListWorksWithKeyboardAndAutomation();
+                    await AutomationToggleDrivesWhatGetsCleaned();
                 }
                 catch (Exception e)
                 {
