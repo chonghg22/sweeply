@@ -157,6 +157,8 @@ struct ProtocolTests {
         #expect(try h.errorText("clean_junk", ["scan_id": "junk_x", "item_ids": ["a"], "paths": ["/"]]).contains("Unknown argument"))
         #expect(try h.errorText("find_large_files", ["folder": "/"]).contains("inside the home folder"))
         #expect(try h.errorText("find_large_files", ["folder": "~/../.."]).contains(".."))
+        #expect(try h.errorText("find_large_files", ["folder": "~/Library"]).contains("Library"))
+        #expect(try h.errorText("find_large_files", ["folder": "~/library/caches"]).contains("Library"))
     }
 
     // MARK: JSON

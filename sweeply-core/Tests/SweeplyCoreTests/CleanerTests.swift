@@ -149,6 +149,21 @@ struct LargeFileTests {
         #expect(try JSONDecoder().decode(LargeFileScanResult.self, from: data).files == result.files)
     }
 
+    /// 홈 전체를 볼 때 빼는 곳은 그 폴더를 바로 골라도 보지 않는다.
+    @Test(arguments: ["Library", "Library/Mail", "Music/Music/Media", "Movies/Tool.app", "Movies/Tool.app/Contents"])
+    func 빼는_폴더를_바로_고르면_거부한다(folder: String) throws {
+        let t = try TempDir()
+        let home = try t.dir("home")
+        for rel in ["Library/Mail/big.db", "Music/Music/Media/big.m4a", "Movies/Tool.app/Contents/big.bin"] {
+            try t.file("home/" + rel, bytes: 2_000_000)
+        }
+        #expect(throws: LargeFileScanner.SkippedRootError.self) {
+            try LargeFileScanner(home: home, root: home.appendingPathComponent(folder), minimumSize: 1_000_000).scan()
+        }
+        // 그 위의 보통 폴더는 그대로 살펴본다
+        #expect(try LargeFileScanner(home: home, root: home.appendingPathComponent("Movies"), minimumSize: 1_000_000).scan().files.isEmpty)
+    }
+
     @Test func 고른_파일을_휴지통으로_옮긴다() throws {
         let t = try TempDir()
         let loc = UserLocations(home: try t.dir("home"), applicationFolders: [])
