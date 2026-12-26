@@ -83,6 +83,9 @@ public sealed partial class LeftoverScanner
         if (live.Count > 0) items = items.Select(i => BlockIfLive(i, live)).ToList();
         // 막힌 항목을 품은 상위 항목(게시자 공용 폴더 · 키)도 막는다 — 상위를 지우면 막힌 하위까지 함께 지워지므로
         items = BlockParentsOfBlocked(items);
+        // 다른 설치된 앱의 폴더 · 키는 "건너뜀"에만 적히고 항목으로 남지 않으므로, 그것을 품은 상위는 따로 막는다
+        items = items.Select(ctx.BlockIfHoldsOtherApp).ToList();
+        if (broken) items = items.Select(WarnIfRunnable).ToList();
         return new LeftoverScanResult
         {
             App = app,
@@ -136,6 +139,16 @@ public sealed partial class LeftoverScanner
             var inner = blocked.FirstOrDefault(i.Holds);
             return inner is null ? i : i with { Blocked = $"안에 정리하지 않는 항목({inner.Display})이 있어 함께 정리하지 않아요" };
         }).ToList();
+    }
+
+    /// <summary>고장 난 앱 정리: 제거 프로그램만 없고 실행 파일은 남아 있는 폴더는 앱 본체일 수 있어 기본으로 고르지 않는다.</summary>
+    private static LeftoverItem WarnIfRunnable(LeftoverItem i)
+    {
+        if (i.Kind != LeftoverKind.folder || i.Warning is not null) return i;
+        bool unreadable = false;
+        bool runnable = FileWalker.Walk(i.Location, null, b => unreadable |= b)
+            .Any(e => !e.IsDirectory && e.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
+        return runnable || unreadable ? i with { Warning = "실행 파일이 남아 있어 앱이 아직 실행될 수 있어요" } : i;
     }
 
     private static LeftoverItem BlockIfLive(LeftoverItem i, List<LiveInstall> live)
@@ -240,6 +253,8 @@ public sealed partial class LeftoverScanner
         public readonly List<(IReadOnlyList<string> Names, string? Install, string Display, IReadOnlyList<string> Publishers)> Others = [];
         public readonly Dictionary<string, Candidate> Candidates = new(StringComparer.OrdinalIgnoreCase);
         public readonly List<LeftoverSkip> Skips = [];
+        /// <summary>찾는 중에 본 다른 설치된 앱의 폴더 · 바로가기 · 키(항목으로 보여 주지 않는 것)</summary>
+        private readonly List<(bool IsRegistry, string Location, string Display, string App)> _otherAppData = [];
         public readonly PathGuard UserGuard, AdminGuard;
         /// <summary>고장 난 앱의 흔적 찾기(제거 프로그램이 없음을 다시 확인함)</summary>
         public bool Broken { get; init; }
@@ -285,6 +300,28 @@ public sealed partial class LeftoverScanner
             foreach (var o in Others)
                 if (o.Names.Contains(compact)) return o.Display;
             return null;
+        }
+
+        /// <summary>같은 게시자의 다른 설치된 앱 이름이면 그 앱 표시 이름(이 앱의 이름이기도 하면 null)</summary>
+        public string? SamePublisherAppNamed(string compact) => NameKeys.Contains(compact) ? null
+            : Others.FirstOrDefault(o => o.Names.Contains(compact) && o.Publishers.Any(PublisherKeys.Contains)).Display;
+
+        public void NoteOtherApp(bool isRegistry, string location, string display, string app) =>
+            _otherAppData.Add((isRegistry, location, display, app));
+
+        /// <summary>다른 설치된 앱의 폴더 · 키를 품은 항목을 막는다(통째로 정리하면 그 앱의 데이터까지 사라진다).</summary>
+        public LeftoverItem BlockIfHoldsOtherApp(LeftoverItem item)
+        {
+            if (item.Blocked is not null) return item;
+            string prefix = item.Location.TrimEnd('\\') + "\\";
+            foreach (var o in _otherAppData)
+                if (o.IsRegistry == item.IsRegistry && o.Location.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    return item with { Blocked = $"안에 다른 설치된 앱({o.App})의 것({o.Display})이 있어 통째로 정리하지 않아요" };
+            if (item.Kind != LeftoverKind.folder) return item;
+            foreach (var o in Others)
+                if (o.Install is { } dir && PathSyntax.IsStrictlyUnder(dir, item.Location) && Directory.Exists(dir))
+                    return item with { Blocked = $"안에 다른 설치된 앱({o.Display})이 설치돼 있어 통째로 정리하지 않아요" };
+            return item;
         }
 
         public string? OtherAppAt(string path) =>
@@ -435,6 +472,11 @@ public sealed partial class LeftoverScanner
         if (ctx.NameKeys.Contains(cc))
         {
             AddFile(ctx, root, c, display, LeftoverConfidence.exact, "앱 이름 일치" + Flavor(root));
+            // 앱 이름이 게시자 이름과 같으면 그 폴더가 곧 게시자 공용 폴더다 — 같은 게시자의 다른 앱 폴더가 들어 있을 수 있다
+            if (ctx.PublisherKeys.Contains(cc))
+                foreach (var g in FileWalker.Children(c.FullPath) ?? [])
+                    if (ctx.SamePublisherAppNamed(AppNames.Compact(g.Name)) is { } sibling)
+                        ctx.NoteOtherApp(false, g.FullPath, display + "\\" + g.Name, sibling);
             return;
         }
         if (ctx.PublisherKeys.Contains(cc))
@@ -446,6 +488,7 @@ public sealed partial class LeftoverScanner
                 if (g.IsCloudOrOffline) continue;
                 string gc = AppNames.Compact(g.Name);
                 string gd = display + "\\" + g.Name;
+                if (!ctx.NameKeys.Contains(gc) && ctx.OtherAppNamed(gc) is { } owner) ctx.NoteOtherApp(false, g.FullPath, gd, owner);
                 if (g.IsReparsePoint)
                 {
                     if (ctx.NameKeys.Contains(gc)) ctx.Skip(gd, "정션 · 링크라 따라가지 않음");
@@ -474,7 +517,7 @@ public sealed partial class LeftoverScanner
             else if (inner.Count > 0)
             {
                 string warn = samePub.Count > 0 ? $"같은 게시자의 {string.Join(", ", samePub.Take(2))}이(가) 아직 설치돼 있어요"
-                    : $"다른 것도 들어 있어요: {string.Join(", ", others.Take(3))}{(others.Count > 3 ? " …" : "")}";
+                    : $"다른 것도 들어 있어요: {string.Join(", ", others.Take(3))}{(others.Count > 3 ? $" 외 {others.Count - 3}개" : "")}";
                 AddFile(ctx, root, c, display, LeftoverConfidence.shared, "같은 게시자 공용 폴더", warn);
             }
             return;
@@ -497,6 +540,9 @@ public sealed partial class LeftoverScanner
                 else
                 {
                     foreach (var (link, linkMatch) in links)
+                        if (linkMatch is null && OtherAppShortcut(ctx, link) is { } owner)
+                            ctx.NoteOtherApp(false, link.FullPath, display + "\\" + link.Name, owner);
+                    foreach (var (link, linkMatch) in links)
                         if (linkMatch is { } m) AddFile(ctx, root, link, display + "\\" + link.Name, m.Confidence, m.Reason, kind: LeftoverKind.shortcut);
                     if (links.Any(g => g.Match is not null) || ctx.NameKeys.Contains(cc))
                         AddFile(ctx, root, c, display, LeftoverConfidence.shared, "바로가기 폴더", "다른 앱의 바로가기도 들어 있을 수 있어요", LeftoverKind.folder);
@@ -510,6 +556,14 @@ public sealed partial class LeftoverScanner
 
     private static bool IsShortcutFile(string name) =>
         name.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".url", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>다른 설치된 앱의 바로가기(대상이 그 설치 폴더 안이거나 이름이 그 앱 이름)이면 그 앱 표시 이름</summary>
+    private static string? OtherAppShortcut(Context ctx, WalkEntry f)
+    {
+        if (f.IsDirectory || f.IsReparsePoint || f.IsCloudOrOffline || !IsShortcutFile(f.Name)) return null;
+        string? target = f.Name.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ? ShortcutTarget.Read(f.FullPath) : null;
+        return (target is null ? null : ctx.OtherAppAt(target)) ?? ctx.OtherAppNamed(AppNames.Compact(Path.GetFileNameWithoutExtension(f.Name)));
+    }
 
     /// <summary>이 앱의 바로가기이면 이유: 이름이 앱 이름이거나, 대상이 원래 설치 폴더 안이고 이제 없음.</summary>
     private static (LeftoverConfidence Confidence, string Reason)? MatchShortcut(Context ctx, WalkEntry f)
@@ -623,7 +677,10 @@ public sealed partial class LeftoverScanner
                 if (RegistryRules.DeniedTopLevel.Contains(name)) continue;
                 string cn = AppNames.Compact(name);
                 if (ctx.NameKeys.Contains(cn))
+                {
                     AddKey(ctx, roots.Of(scope, prefix + name), LeftoverConfidence.exact, "앱 이름 일치");
+                    if (ctx.PublisherKeys.Contains(cn)) NoteSiblingKeys(ctx, roots.Of(scope, prefix + name));
+                }
                 else if (ctx.PublisherKeys.Contains(cn))
                     ScanPublisherKey(ctx, roots.Of(scope, prefix + name));
                 else if (AppNames.IsSimilar(cn, ctx.App.Name, ctx.NameKeys) && ctx.OtherAppNamed(cn) is null)
@@ -648,6 +705,19 @@ public sealed partial class LeftoverScanner
         if (ctx.Options.IncludeUser) ScanClasses(ctx);
     }
 
+    /// <summary>앱 이름 = 게시자 이름인 키 안에 있는 같은 게시자의 다른 앱 키</summary>
+    private void NoteSiblingKeys(Context ctx, RegistryLocation key)
+    {
+        using var h = RegistryNative.OpenNoFollow(key.Hive, key.SubKey, out _);
+        if (h is null || RegistryNative.IsLink(h)) return;
+        foreach (var s in RegistryNative.SubKeyNames(h) ?? [])
+            if (ctx.SamePublisherAppNamed(AppNames.Compact(s)) is { } sibling)
+            {
+                var loc = _env.Registry.Of(key.Scope, key.Relative + "\\" + s);
+                ctx.NoteOtherApp(true, loc.FullPath, loc.Display, sibling);
+            }
+    }
+
     private void ScanPublisherKey(Context ctx, RegistryLocation pub)
     {
         using var h = RegistryNative.OpenNoFollow(pub.Hive, pub.SubKey, out _);
@@ -659,6 +729,7 @@ public sealed partial class LeftoverScanner
         {
             string sc = AppNames.Compact(s);
             var loc = _env.Registry.Of(pub.Scope, pub.Relative + "\\" + s);
+            if (!ctx.NameKeys.Contains(sc) && ctx.OtherAppNamed(sc) is { } owner) ctx.NoteOtherApp(true, loc.FullPath, loc.Display, owner);
             if (ctx.NameKeys.Contains(sc))
             {
                 AddKey(ctx, loc, LeftoverConfidence.exact, "게시자 \\ 앱 이름 일치");
@@ -674,7 +745,7 @@ public sealed partial class LeftoverScanner
         else if (subs.Count > 0 || values > 0)
             AddKey(ctx, pub, LeftoverConfidence.shared, "게시자 키 전체",
                 samePub.Count > 0 ? $"같은 게시자의 {string.Join(", ", samePub.Take(2))} 설정이 들어 있을 수 있어요"
-                : others.Count > 0 ? $"다른 키도 들어 있어요: {string.Join(", ", others.Take(3))}{(others.Count > 3 ? " …" : "")}" : "게시자 공용 값이 들어 있어요");
+                : others.Count > 0 ? $"다른 키도 들어 있어요: {string.Join(", ", others.Take(3))}{(others.Count > 3 ? $" 외 {others.Count - 3}개" : "")}" : "게시자 공용 값이 들어 있어요");
     }
 
     /// <summary>사용자 Classes: 실행 명령이 원래 설치 폴더를 가리키는 프로토콜 · ProgID만(정확히 일치). 이름만으로는 고르지 않는다.</summary>

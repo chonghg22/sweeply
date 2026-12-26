@@ -150,7 +150,7 @@ public sealed partial class ElevationClient
             {
                 var request = new ElevationRequest
                 {
-                    Session = c.Hello.Session, Op = ElevationOps.Clean, App = result.App, ItemIds = ids, BrokenApp = result.CleanableAsBroken,
+                    Session = c.Hello.Session, Op = ElevationOps.Clean, App = result.App, ItemIds = ids, Seen = SeenItem.From(result, ids), BrokenApp = result.CleanableAsBroken,
                 };
                 await ElevationWire.WriteAsync(c.Server, request, replyCts.Token).ConfigureAwait(false);
                 var reply = await ElevationWire.ReadReplyAsync(c.Server, replyCts.Token).ConfigureAwait(false);

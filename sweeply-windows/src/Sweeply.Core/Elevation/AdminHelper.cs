@@ -41,7 +41,7 @@ internal sealed class InProcessAdminHelper(ElevatedService service) : IAdminHelp
             string session = ElevationWire.NewSession();
             var reply = service.Handle(new ElevationRequest
             {
-                Session = session, Op = ElevationOps.Clean, App = result.App, ItemIds = ids, BrokenApp = result.CleanableAsBroken,
+                Session = session, Op = ElevationOps.Clean, App = result.App, ItemIds = ids, Seen = SeenItem.From(result, ids), BrokenApp = result.CleanableAsBroken,
             }, session);
             if (!reply.Accepted) return new AdminCleanResult(AdminCleanStatus.Failed, null, $"도우미가 요청을 거부했어요: {reply.Error}");
             return new AdminCleanResult(AdminCleanStatus.Done, new LeftoverCleanReport

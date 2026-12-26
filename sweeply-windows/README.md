@@ -22,7 +22,7 @@ sweeply-windows/
     Storage/                저장 공간 분석(읽기 전용): StorageWalker(NtQueryDirectoryFile, 링크 · 다른 볼륨 안 따라감, 하드 링크 한 번만) · StorageClassifier(위치 기준 분류) · SystemFiles(페이지 · 최대 절전 파일 크기) · StorageCache
     Uninstalling/           앱 제거: Uninstaller(공식 제거 실행) · ProcessLauncher(프로세스 실행은 여기만) · LeftoverScanner · RegistryRules(허용 목록)
     PcCare/                 PC 관리: 시작 프로그램 · 예약 작업 켬/끔(StartupSwitch · put_Enabled만) · 디스크 건강 · 시스템 정보 · 블루스크린 · 사용 시간 · DNS 점검(읽기 전용)
-    Elevation/              UAC 도우미와의 약속: 파이프(관리자 · SYSTEM만) · 요청(할 일 + 앱 정보 + 항목 ID만) · 도우미 쪽 검증(ElevatedService) · 명령 재구성(MachineUninstallCommand: MSI는 msiexec /x {GUID}, exe는 셸 없이 · 허용 위치 · 관리자만 쓸 수 있는 exe) · HelperLauncher(고정 경로 runas, 유일)
+    Elevation/              UAC 도우미와의 약속: 파이프(관리자 · SYSTEM만) · 요청(할 일 + 앱 정보 + 항목 ID · 본 판정만) · 도우미 쪽 검증(ElevatedService) · 명령 재구성(MachineUninstallCommand: MSI는 msiexec /x {GUID}, exe는 셸 없이 · 허용 위치 · 관리자만 쓸 수 있는 exe) · HelperLauncher(고정 경로 runas, 유일)
   src/Sweeply.Scan/         sweeply-scan.exe (읽기 전용 CLI)
   src/Sweeply.App/          Sweeply.exe (WPF, .NET 10 Fluent 테마, 자체 포함 단일 exe)
     Shell/Pages.cs          왼쪽 탐색 페이지 등록부(한 줄 = 한 페이지, 묶음 · 레일 이름 · 홈 타일 색)
@@ -32,7 +32,7 @@ sweeply-windows/
     Services/PcCare.cs      PC 관리 화면 → Sweeply.Core.PcCare 입구(CorePcCare). StartupManager · ScheduledTaskManager를 아는 유일한 앱 파일
     ViewModels/             WPF 없이 시험하는 뷰모델(스마트 스캔 · 저장 공간 분석 · 큰 파일 · 설정 · PC 관리 6화면)
     Views/                  코드로 짠 화면(홈 A · B, 스마트 스캔 A · B, 저장 공간 분석(개요 · 폴더로 들어가기), 큰 파일 · 설정 · 확인 창, PC 관리: 시작 프로그램 · 예약 작업 · PC 상태 · 블루스크린 · DNS · 시스템 정보)
-  src/Sweeply.Elevate/      sweeply-elevate.exe 관리자 도우미(NativeAOT, Sweeply.exe 옆에 설치). UAC 1번에 요청 하나: 모든 사용자 앱 제거(앱 정보만 → HKLM 다시 읽어 명령 재구성) · 관리자 흔적 정리(항목 ID만)
+  src/Sweeply.Elevate/      sweeply-elevate.exe 관리자 도우미(NativeAOT, Sweeply.exe 옆에 설치). UAC 1번에 요청 하나: 모든 사용자 앱 제거(앱 정보만 → HKLM 다시 읽어 명령 재구성) · 관리자 흔적 정리(항목 ID · 본 판정만)
   src/Sweeply.Ui.Uninstall/ 앱 제거 화면(WPF UserControl + 뷰모델). 앱 본체가 참조해 탐색 항목에 넣는다
   tests/Sweeply.FakeUninstaller/ 가짜 제거 프로그램(시험 키 · 임시 폴더만 다룸)
   tests/Sweeply.Ui.Preview/ 앱 제거 화면 미리보기 · PrintWindow 캡처(가짜 앱으로 실제 엔진을 돌림)
@@ -96,7 +96,7 @@ sweeply-scan startup|tasks|health|sysinfo|bsod|uptime|dns [--json]   # PC 관리
 | 지우는 코드는 한 곳 | `Cleaning/Cleaner*.cs`만. 지우기 P/Invoke(`SetFileInformationByHandle(FileDispositionInfoEx)`)와 `IFileOperation`은 그 파일 안의 private 선언. .NET 지우기 · 옮기기 API는 `BannedApiAnalyzers`가 빌드에서 금지(경고=오류), 억제(`RS0030`)는 시험이 금지 |
 | 그 밖의 지우는 수단 | `CreateFile`은 private(`OpenNoFollow`만, 플래그 고정 — `FILE_FLAG_DELETE_ON_CLOSE` 불가). DELETE 접근은 PathGuard가 Cleaner용으로만 요청. WinRT `StorageFile` · `StorageFolder` · `IStorageItem`, `PackageManager.RemovePackageAsync` · `DeprovisionPackageForAllUsersAsync`, `File.Copy(덮어쓰기)`는 BannedSymbols로 금지(카나리아가 확인). `NtSetInformationFile` · `MoveFileWithProgress` · `ReplaceFile` · `ShellExecute` · `CreateProcess` · `DELETE_ON_CLOSE`는 저장소 grep 시험으로 Cleaner 밖에서 금지 |
 | 임의 경로 금지 | 공개 입구는 `Clean(itemIds, JunkScanResult)` · `MoveToRecycleBin(fileIds, LargeFileScanResult)`뿐. 결과 객체는 위조될 수 있으므로 **허용 루트는 결과의 `Root`가 아니라 스캐너가 정한 고정 목록**(`JunkScanner.DeleteRootRules`)과 맞는 것만 쓰고, 목표는 그 루트의 바로 아래 항목이며 분류 규칙(썸네일 이름 · Temp 7일)을 정리 때 다시 만족해야 한다. 보호 폴더와 같거나 그 위인 루트는 거부(TEMP가 프로필 등을 가리키면 Temp를 쓰지 않음). `PathGuard.Open` · `ITrasher` · 바꿔 끼우는 Cleaner 생성자는 internal |
-| 경로마다 검사 | `PathGuard`: 링크를 따라가지 않고 열어(`FILE_FLAG_OPEN_REPARSE_POINT`) `GetFinalPathNameByHandleW`로 최종 경로(8.3 · 대소문자 · subst · `\\?\` 풀림). 입력 · 최종 경로 양쪽 조상에 reparse point가 있으면 거부. 루트도 매번 같은 방식으로 확인(루트나 조상이 정션이면 그 루트를 안 씀). 루트 안인지는 대소문자 무시 비교 + 그 자리 폴더의 (볼륨 일련번호, 파일 ID)가 루트와 같은지 |
+| 경로마다 검사 | `PathGuard`: 링크를 따라가지 않고 열어(`FILE_FLAG_OPEN_REPARSE_POINT`) `GetFinalPathNameByHandleW`로 최종 경로(8.3 · 대소문자 · subst · `\\?\` 풀림). 입력 · 최종 경로 양쪽 조상에 reparse point가 있으면 거부. 루트도 매번 같은 방식으로 확인(루트나 조상이 정션이면 그 루트를 안 씀). 루트 안인지는 대소문자 무시 비교 + 그 자리 폴더의 (볼륨 일련번호, 파일 ID)가 루트와 같은지. 보호 폴더 · 알려진 폴더 · 동기화 루트는 그 자체와 그것을 **품은 상위 폴더**도 거부 |
 | 검사한 것을 지운다 | PathGuard가 연 그 핸들에 삭제 표시(POSIX 방식 · 읽기 전용 무시). 폴더 안 자식도 하나하나 열어 "부모의 지금 최종 경로 + 이름"과 같은지 확인 |
 | 링크 | 정크 모드는 링크 자체만 지움(대상은 그대로), 휴지통 모드는 건너뜀 |
 | 다른 볼륨 · 드라이브 | 고정 드라이브만, 루트와 같은 볼륨 일련번호만. 폴더 안 마운트 지점은 reparse point라 위 규칙으로 걸림 |
@@ -184,10 +184,10 @@ CI(windows 워크플로)도 같은 세 exe를 산출물 `Sweeply-windows-x64` ·
 | 공식 제거 | 사용자 범위 Win32 제거 프로그램은 레지스트리의 명령을 다시 읽은 뒤 셸 없이 실행한다. 컴퓨터 전체 설치는 관리자 도우미가 실행한다(아래). 사용자 범위 Windows Installer와 규칙을 통과하지 못한 명령은 설정 › 앱 › 설치된 앱으로 안내한다. Store 앱은 현재 사용자 계정에서 Windows에 제거를 맡긴다. |
 | 사라졌는지 | Uninstall 키가 없거나, 키만 남고 제거 프로그램 파일이 없거나 MSI 제품이 등록돼 있지 않으면 "제거됨". 아니면 남은 흔적을 **정리하지 않는다**(찾기 미리보기만) |
 | 남은 흔적 | 앱 이름(버전 · 아키텍처 꼬리 뗌) · 게시자(회사 꼬리 뗌) · 설치 경로 · 제품 코드로 찾는다. 파일: `%APPDATA%` · `%LOCALAPPDATA%` · `LocalLow` · `%LOCALAPPDATA%\Programs`의 `<앱>` · `<게시자>\<앱>`, `%TEMP%`(제품 코드 · 앱 이름), 시작 메뉴 · 바탕 화면 바로가기(이름 또는 `.lnk` 대상이 원래 설치 폴더 — `.lnk`를 직접 파싱), 원래 설치 폴더(앱 이름과 맞는 정해진 꼴일 때만), 스토어 앱 데이터. 레지스트리: `Software\<게시자>\<앱>` · `Software\<앱>`, 남은 Uninstall 키, 실행 명령이 원래 설치 폴더인 `Classes\<프로토콜>` |
-| 확신도 | 정확히 일치(기본 선택) · 이름만 비슷(기본 해제) · 함께 쓰는 곳(같은 게시자 폴더 · 키, 다른 앱 설치 폴더를 품은 곳 — 기본 해제 + 경고). 다른 설치된 앱 이름과 같은 곳은 아예 뺀다. |
+| 확신도 | 정확히 일치(기본 선택) · 이름만 비슷(기본 해제) · 함께 쓰는 곳(같은 게시자 폴더 · 키, 다른 앱 설치 폴더를 품은 곳 — 기본 해제 + 경고). 다른 설치된 앱 이름과 같은 곳은 아예 빼고, 그런 곳을 품은 상위 폴더 · 키는 고를 수 없게 막는다. 고장 난 앱 정리에서 실행 파일이 남은 폴더는 기본 해제 + 경고 |
 | 레지스트리 허용 목록 | `RegistryRules`: Software 뿌리 기준 `<게시자 또는 앱>[\<앱>]`(두 단계까지), `Microsoft\Windows\CurrentVersion\Uninstall\<키>`, (HKLM) `WOW6432Node\…` 같은 꼴, (HKCU) `Classes\<ProgID>` 한 단계만. `Microsoft` · `Windows` · `Classes` · `Policies` · `WOW6432Node` 등 시스템 · 공용 키, 확장자 연결, `CLSID` 등은 거부. Software 뿌리 밖(`SYSTEM` 등)은 분류조차 안 된다 |
 | 정리 | `Cleaner.CleanLeftovers`: 결과 객체를 믿지 않고 **같은 앱으로 다시 찾아** 같은 ID로 있는 항목만. 고르지 않은(또는 막힌) 항목을 품은 폴더 · 키는 통째로 정리하지 않고 그 안의 고른 항목만 따로 정리한다(화면에서도 안의 항목을 빼면 상위 체크가 함께 빠진다). 파일 · 폴더 · 바로가기는 PathGuard 검사 후 휴지통으로(폴더째 — 같은 볼륨 이름 바꾸기라 안의 정션은 링크째 옮겨짐, 클라우드 파일 · 못 읽는 곳이 있으면 건너뜀). 레지스트리는 링크(`REG_LINK`)를 따라가지 않고 읽어 `.reg`(UTF-16, `reg import`로 되돌림)로 백업 → 다시 읽어 확인 → 지우기 직전 내용이 백업과 같을 때만 검사한 핸들로(`NtDeleteKey`) 아래부터 지운다. 백업 실패 → 지우지 않음. 백업 위치 `%LOCALAPPDATA%\Sweeply\백업\레지스트리` |
-| 관리자 항목 | Program Files · ProgramData · 모든 사용자 시작 메뉴 · 공용 바탕 화면 · HKLM. '관리자 필요' 배지, 처음엔 꺼 둔다. 고르면 항목 ID만 관리자 도우미에 넘기고, 도우미가 그 자리에서 다시 찾은 결과와 맞는 것만 같은 규칙으로 정리한다. 관리자 영역 .reg 백업은 `%ProgramData%\Sweeply\RegistryBackup`(관리자 · SYSTEM만 쓰기). 서비스 · 드라이버(`ImagePath` · `ServiceDll`)가 앱 폴더를 쓰면 폴더 항목은 막는다. |
+| 관리자 항목 | Program Files · ProgramData · 모든 사용자 시작 메뉴 · 공용 바탕 화면 · HKLM. '관리자 필요' 배지, 처음엔 꺼 둔다. '모두 고르기'는 정확히 일치하고 경고가 없는 것만 켠다. 고르면 항목 ID와 화면에서 본 판정(종류 · 확신도 · 경고)만 관리자 도우미에 넘기고, 도우미가 그 자리에서 다시 찾은 결과에 있고 판정이 같은 것만 같은 규칙으로 정리한다. 관리자 영역 .reg 백업은 `%ProgramData%\Sweeply\RegistryBackup`(관리자 · SYSTEM만 쓰기). 서비스 · 드라이버(`ImagePath` · `ServiceDll`)가 앱 폴더를 쓰면 폴더 항목은 막는다. |
 | 모든 사용자 앱 제거 | 관리자 도우미(`sweeply-elevate.exe`)에 앱 정보만 넘긴다. 도우미가 HKLM Uninstall 키를 다시 읽고 이름 · 게시자를 확인한 뒤 명령을 직접 만든다(MSI는 `msiexec /x {GUID}`, 키 이름이 GUID가 아니면 MSI에 제품 이름을 물어 확인). exe는 아래 안전 절의 고정 · 환경 규칙으로 셸 없이 실행한다. |
 | 정렬 | 이름 · 크기 · 설치 날짜 · 게시자 × 오름 · 내림(ko-KR), 값 없는 앱은 맨 뒤. `settings.json`에 기억. 크기가 없으면 안전한 설치 폴더만 백그라운드로 잰다(링크 안 따라감). |
 
@@ -195,7 +195,7 @@ CI(windows 워크플로)도 같은 세 exe를 산출물 `Sweeply-windows-x64` ·
 
 앱과 MCP는 asInvoker로 실행한다. 관리자 권한은 앱 옆의 `sweeply-elevate.exe`(requireAdministrator, NativeAOT 단일 파일)를 UAC로 띄울 때만 쓰고, 도우미는 요청 하나를 처리하고 끝난다. MCP의 `uninstall_app`은 계속 거부하며, CI가 게시된 `sweeply-mcp.exe`에 도우미 코드가 없는지 확인한다.
 
-- **입력**: 파이프(128비트 난수 이름 · 첫 인스턴스 · 관리자/SYSTEM DACL · 양쪽 PID 확인 · 세션 값, 클라이언트는 Identification 수준)로 할 일 · 앱 정보 · 항목 ID만 받는다. 경로 · 명령은 받지 않는다. 정리 요청은 키 이름이 필수다. 도우미는 요청 값(고장 표시 · 게시자)이 아니라 레지스트리에서 다시 읽은 사실로 판단한다: 요청한 키를 뺀 기록 중 같은 이름의 앱이 아직 살아 있으면(제거 프로그램이 있으면) 거부하고, 살아 있는 다른 설치의 설치 폴더 · 제거 프로그램 폴더와 겹치거나 그 앱 이름의 레지스트리 키는 정리 항목에서 막는다(이름을 조금 바꾼 요청 포함).
+- **입력**: 파이프(128비트 난수 이름 · 첫 인스턴스 · 관리자/SYSTEM DACL · 양쪽 PID 확인 · 세션 값, 클라이언트는 Identification 수준)로 할 일 · 앱 정보 · 항목 ID와 확인할 때 본 판정만 받는다(판정은 거부하는 데만 쓴다). 경로 · 명령은 받지 않는다. 정리 요청은 키 이름이 필수다. 도우미는 요청 값(고장 표시 · 게시자)이 아니라 레지스트리에서 다시 읽은 사실로 판단한다: 요청한 키를 뺀 기록 중 같은 이름의 앱이 아직 살아 있으면(제거 프로그램이 있으면) 거부하고, 살아 있는 다른 설치의 설치 폴더 · 제거 프로그램 폴더와 겹치거나 그 앱 이름의 레지스트리 키는 정리 항목에서 막는다(이름을 조금 바꾼 요청 포함).
 - **실행할 exe 고정(TOCTOU 방지)**: exe와 드라이브 루트 아래 모든 상위 폴더를 링크를 따라가지 않고 핸들로 연다. 공유 모드에 DELETE가 없어 이름 바꾸기 · 지우기를 막고, exe는 쓰기도 막는다. 정션 · 링크가 있으면 거부한다. 그 핸들에서 보안 설명자를 읽어 소유자(SYSTEM · Administrators · TrustedInstaller)와 관리자 아닌 사용자의 권한을 본다. exe는 쓰기 · 삭제 · 권한 변경, 바로 위 폴더는 파일 추가(DLL 심기) · 자식 삭제, 더 위 폴더는 자식 삭제 · 삭제 · 권한 변경을 본다. 실행은 핸들의 최종 경로로 하고, 프로세스가 시작된 뒤에 핸들을 닫는다.
 - **해석 · 인자**: 셸 없이 `CreateProcessW`. 해석기(cmd · PowerShell · 스크립트 호스트 · node · python · java · AutoHotkey 등)는 거부한다. 인자에 사용자 폴더 · 임시 폴더의 경로가 있으면 거부한다. 환경 변수는 허용 목록만 알려진 폴더 값으로 확장한다.
 - **자식 환경**: 제거 프로그램에는 최소 · 고정 환경 블록을 준다. 시스템 PATH, `SystemRoot` 등, 관리자 · SYSTEM만 쓸 수 있는 TEMP(`%ProgramData%\Sweeply\UninstallTemp`, `%SystemRoot%\Temp`는 PC에 따라 Users가 자식을 지울 수 있어 쓰지 않음)만 넣고, 사용자 환경 변수는 넣지 않는다. 현재 디렉터리는 고정한 exe 폴더다. 도우미 자신의 환경도 시작할 때 같은 값으로 바꾼다.
@@ -216,7 +216,7 @@ CI(windows 워크플로)도 같은 세 exe를 산출물 `Sweeply-windows-x64` ·
 - **페이지 끼우기**: `src/Sweeply.App/Shell/Pages.cs`의 목록에서 그 페이지 줄의 `Create`만 바꾼다. 예: `new("apps", "\uE71D", "앱 제거", s => new AppsPage(s))`. 페이지는 `UserControl` 하나이고, `AppServices`(엔진 · 확인 창 · 링크 열기 · 설정)를 받는다. 처음 열 때 한 번 만들고 앱이 끝날 때까지 다시 쓴다. 선택: `Badge`(탐색 오른쪽 글자, `INavBadge`), `OnShown`(보일 때마다). 확인 창은 `MainWindow.ShowDialogAsync(close => 내용)`으로 같은 ContentDialog 모양을 쓴다.
 - 스마트 스캔: 분류 스위치는 '주의' 항목까지 켠다(확인 창에서 경고). '안내만'은 고를 수 없고, 시스템 항목에는 설정 › 저장소 열기 단추가 있다. 휴지통 항목은 셸의 휴지통 비우기(`SHEmptyRecycleBinW`, `Cleaner.RecycleBin.cs`, STA 스레드)로만 비우며 확인 창에 '휴지통 비우기 · 영구'로 따로 보인다. 항목 이름 · 설명에도 '영구 삭제 — 되돌릴 수 없음'이 들어 있다(AI 요청 확인 창이 그대로 보여 준다). **비우기 직전에 휴지통 크기 · 개수를 다시 재서 스캔(= 확인 창) 때와 다르면 비우지 않고** '휴지통 내용이 바뀌어 건너뜀'으로 보고한다. 휴지통은 정크를 다 지운 뒤 맨 끝에 드라이브 하나씩 비우고 그때마다 '멈추기'를 본다. 대상 드라이브는 고정 드라이브 중 `subst`가 아닌 것이다(USB로 붙인 외장 디스크가 '고정'으로 보이는 경우는 그대로 포함 — 그 드라이브의 현재 사용자 휴지통만 비운다). 앱에서 큰 파일을 휴지통으로 옮기면 스마트 스캔의 휴지통 항목은 다시 스캔할 때까지 고를 수 없다.
 - 큰 파일: 프로필 안만(AppData · 숨김 · 정션 · OneDrive · 동기화 폴더 · 다른 드라이브 제외), 100 MB 이상을 한 번 스캔하고 기준 크기(기본 500 MB)는 화면에서 거른다. 폴더 바꾸기는 두지 않았다(임의 경로를 받지 않음). 고른 파일은 확인 창 → 휴지통.
-- 정리 전 확인 창은 항상 뜬다(기본 단추 '정리하기' / '휴지통으로 이동', Esc는 취소). 확인 창이 뜬 직후 0.4초와 Enter · Space 자동 반복은 먹는다(길게 누른 Enter로 바로 승인되지 않게). 뷰모델이 확인 창의 답을 받은 뒤에만 엔진을 부르고, 시험이 이를 확인한다.
+- 정리 · 이동 · 앱 제거 전 확인 창은 항상 뜬다(기본 단추 · Enter · Esc는 모두 취소. 승인은 그 단추를 직접 눌러야 한다). 확인 창이 뜬 직후 0.4초와 Enter · Space 자동 반복은 먹고, 뒤 화면은 막는다. **정리 대상은 확인 창을 띄울 때의 목록으로 고정**하고 그것만 정리한다. 다시 찾거나 묻던 앱이 바뀌면 창을 닫는다. 뷰모델이 확인 창의 답을 받은 뒤에만 엔진을 부르고, 시험이 이를 확인한다.
 - 설정: 새 버전 알림(기본 꺼짐, 켜면 GitHub Releases를 하루 한 번 익명 GET으로 확인만, 내려받기 · 설치 없음, `%LOCALAPPDATA%\Sweeply\settings.json`), 버전, MIT 라이선스.
 - Windows 설정 · 웹 페이지는 WinRT `Launcher`로 연다(`Process.Start` · `ShellExecute` 금지 규칙 유지).
 ## sweeply-mcp (MCP 도우미)

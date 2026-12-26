@@ -320,7 +320,7 @@ public static class Program
         gate.HoldClean = true;
         var clean = w.Services.SmartScan.RequestCleanAsync();
         await Until(() => w.IsDialogOpen, TimeSpan.FromSeconds(5));
-        await ClickDefault(w);
+        await ClickConfirm(w);
         await Until(() => w.Services.SmartScan.State == PageState.Working, TimeSpan.FromSeconds(5));
         await Shot(w, dir, "1c-cleaning", theme);
         gate.Release();
@@ -332,7 +332,7 @@ public static class Program
         foreach (var f in w.Services.LargeFiles.Files.Take(3)) f.IsSelected = true;
         var move = w.Services.LargeFiles.RequestTrashAsync();
         await Until(() => w.IsDialogOpen, TimeSpan.FromSeconds(5));
-        await ClickDefault(w);
+        await ClickConfirm(w);
         await move;
         await Shot(w, dir, "3c-large-files-done", theme);
         w.Close();
@@ -344,16 +344,16 @@ public static class Program
         w2.Close();
     }
 
-    /// <summary>열린 확인 창에서 기본 단추를 누른 것과 같다(데모 엔진에서만 쓴다)</summary>
-    private static async Task ClickDefault(MainWindow w)
+    /// <summary>열린 확인 창에서 승인 단추를 누른 것과 같다(데모 엔진에서만 쓴다)</summary>
+    private static async Task ClickConfirm(MainWindow w)
     {
         await Task.Delay(300);
         w.UpdateLayout();
-        var b = Find(w) ?? throw new InvalidOperationException("기본 단추가 없음");
+        var b = Find(w) ?? throw new InvalidOperationException("승인 단추가 없음");
         b?.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         static System.Windows.Controls.Button? Find(DependencyObject d)
         {
-            if (d is System.Windows.Controls.Button { IsDefault: true } b) return b;
+            if (d is System.Windows.Controls.Button { IsEnabled: true } b && System.Windows.Automation.AutomationProperties.GetName(b) is "정리하기" or "휴지통으로 이동") return b;
             for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(d); i++)
                 if (Find(System.Windows.Media.VisualTreeHelper.GetChild(d, i)) is { } f) return f;
             return null;

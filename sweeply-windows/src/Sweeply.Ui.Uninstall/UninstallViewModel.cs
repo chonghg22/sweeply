@@ -28,9 +28,17 @@ public enum AppFilter { All, Desktop, Store }
 [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<AppSortKey>))]
 public enum AppSortKey { Name, Size, InstallDate, Publisher }
 
+/// <summary>정리 확인 창을 띄운 순간의 정리 대상. 확인 창은 이것만 보여 주고, 확인하면 이것만 정리한다.</summary>
+public sealed record PendingClean(LeftoverScanResult Scan, IReadOnlyList<LeftoverItem> Items)
+{
+    public IEnumerable<LeftoverItem> UserItems => Items.Where(i => !i.RequiresAdmin);
+    public IEnumerable<LeftoverItem> AdminItems => Items.Where(i => i.RequiresAdmin);
+    public long Bytes => LeftoverSizes.Total(Items);
+}
+
 /// <summary>
 /// 앱 제거 화면의 상태. 흐름: 목록 → (확인) 공식 제거 프로그램 실행 · 끝날 때까지 대기 → 사라졌으면 남은 흔적 찾기 →
-/// 고르기(정확히 일치만 기본 선택, 관리자 영역은 처음엔 꺼 둠) → 정리 전 확인 창(기본 단추 '정리하기') → 사용자 항목 정리
+/// 고르기(정확히 일치만 기본 선택, 관리자 영역은 처음엔 꺼 둠) → 정리 전 확인 창(기본 단추 '취소', 창을 띄울 때의 목록으로 고정) → 사용자 항목 정리
 /// (+ 고른 관리자 항목은 도우미, UAC 1번) → 완료. 모든 사용자 설치 앱은 관리자 도우미가 제거한다(UAC 1번).
 /// 화면은 <see cref="Changed"/>를 듣고 다시 그린다.
 /// </summary>
@@ -243,8 +251,13 @@ public sealed class UninstallViewModel : INotifyPropertyChanged
 
     public void Select(AppEntry? app)
     {
+        var asked = Plan;
         Selected = app;
         Plan = app is null ? null : SafePlan(app);
+        // 확인 창이 묻던 앱이나 실행할 명령이 바뀌면 그 확인 창은 닫는다(다른 것을 승인하지 않게)
+        if (OpenDialog is Dialog.ConfirmUninstall or Dialog.ConfirmBroken
+            && (asked?.App.Id != Plan?.App.Id || asked?.DisplayCommand != Plan?.DisplayCommand || asked?.RequiresAdmin != Plan?.RequiresAdmin))
+            OpenDialog = Dialog.None;
         Notify(nameof(Selected));
     }
 
@@ -269,8 +282,16 @@ public sealed class UninstallViewModel : INotifyPropertyChanged
 
     public enum Dialog { None, ConfirmUninstall, ConfirmClean, ConfirmBroken }
     public Dialog OpenDialog { get; private set; }
+    /// <summary>열려 있는 정리 확인 창의 대상(창을 띄울 때 고정)</summary>
+    public PendingClean? Pending { get; private set; }
     public void AskUninstall() { if (Plan?.CanRun == true) { OpenDialog = Dialog.ConfirmUninstall; Notify(); } }
-    public void AskClean() { if (SelectedItems.Any()) { OpenDialog = Dialog.ConfirmClean; Notify(); } }
+    public void AskClean()
+    {
+        if (OpenDialog != Dialog.None || Stage != UninstallStage.Leftovers || Scan is null || !SelectedItems.Any()) return;
+        Pending = new PendingClean(Scan, SelectedItems.ToList());
+        OpenDialog = Dialog.ConfirmClean;
+        Notify();
+    }
     public void AskCleanBroken() { if (CanCleanBroken) { OpenDialog = Dialog.ConfirmBroken; Notify(); } }
     public void CloseDialog() { OpenDialog = Dialog.None; Notify(); }
 
@@ -364,7 +385,8 @@ public sealed class UninstallViewModel : INotifyPropertyChanged
 
     public async Task ScanAsync()
     {
-        if (Target is null) return;
+        if (Target is null || Stage == UninstallStage.Cleaning) return;
+        OpenDialog = Dialog.None; // 다시 찾으면 확인 창이 묻던 목록은 더는 맞지 않는다
         Stage = UninstallStage.Scanning;
         Notify();
         Scan = await _engine.ScanAllAsync(Target, Broken);
@@ -383,6 +405,7 @@ public sealed class UninstallViewModel : INotifyPropertyChanged
     /// </summary>
     public void Toggle(string id, bool on)
     {
+        if (OpenDialog != Dialog.None) { Notify(nameof(Selection)); return; } // 확인 창이 떠 있는 동안은 고른 것을 바꾸지 않는다
         if (Scan?.Item(id) is not { } item) Selection.Remove(id);
         else if (on && CanSelect(item) && Scan.Items.Where(item.Holds).All(CanSelect))
         {
@@ -397,11 +420,21 @@ public sealed class UninstallViewModel : INotifyPropertyChanged
         Notify(nameof(Selection));
     }
 
-    /// <summary>관리자 영역 묶음을 한꺼번에 켜고 끈다(고를 수 있는 것만)</summary>
+    /// <summary>
+    /// '관리자 영역 모두 고르기'로 켜지는 항목: 이 앱 것이 확실하고(정확히 일치) 경고가 없는 것만.
+    /// 함께 쓰는 곳 · 이름만 비슷한 곳은 하나씩 직접 골라야 한다. 그런 항목을 품은 상위도 뺀다(통째로 정리되므로).
+    /// </summary>
+    public bool InAdminGroup(LeftoverItem item) => IsCertain(item) && !Scan!.Items.Any(o => item.Holds(o) && !IsCertain(o));
+
+    private bool IsCertain(LeftoverItem i) => i.RequiresAdmin && CanSelect(i) && i.Confidence == LeftoverConfidence.exact && i.Warning is null;
+
+    /// <summary>관리자 영역 묶음을 한꺼번에 켜고(확실한 것만) 끈다(모두)</summary>
     public void ToggleAdminGroup(bool on)
     {
+        if (OpenDialog != Dialog.None) { Notify(nameof(Selection)); return; }
         foreach (var i in Scan?.Items.Where(i => i.RequiresAdmin) ?? [])
-            if (on && CanSelect(i)) Selection.Add(i.Id); else Selection.Remove(i.Id);
+            if (!on) Selection.Remove(i.Id);
+            else if (InAdminGroup(i)) Selection.Add(i.Id);
         Notify(nameof(Selection));
     }
 
@@ -421,9 +454,10 @@ public sealed class UninstallViewModel : INotifyPropertyChanged
 
     public async Task ConfirmCleanAsync()
     {
-        if (OpenDialog != Dialog.ConfirmClean || Scan is null || Stage != UninstallStage.Leftovers) return;
-        var userIds = SelectedUserItems.Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
-        var adminIds = SelectedAdminItems.Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
+        if (OpenDialog != Dialog.ConfirmClean || Pending is not { } pending || Stage != UninstallStage.Leftovers) return;
+        // 지금 고른 것이 아니라 확인 창에 보인 것만 정리한다
+        var userIds = pending.UserItems.Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
+        var adminIds = pending.AdminItems.Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
         if (userIds.Count == 0 && adminIds.Count == 0) { CloseDialog(); return; }
         OpenDialog = Dialog.None;
         Stage = UninstallStage.Cleaning;
@@ -435,14 +469,14 @@ public sealed class UninstallViewModel : INotifyPropertyChanged
         string? backup = null;
         if (userIds.Count > 0)
         {
-            var user = await _engine.CleanUserAsync(Scan, userIds);
+            var user = await _engine.CleanUserAsync(pending.Scan, userIds);
             outcomes.AddRange(user.Outcomes);
             permanently.AddRange(user.PermanentlyDeleted);
             backup = user.BackupPath;
         }
         if (adminIds.Count > 0)
         {
-            var admin = await _engine.CleanAdminAsync(Scan, adminIds);
+            var admin = await _engine.CleanAdminAsync(pending.Scan, adminIds);
             if (admin.Status == AdminCleanStatus.Done && admin.Report is { } r)
             {
                 outcomes.AddRange(r.Outcomes);
@@ -452,7 +486,7 @@ public sealed class UninstallViewModel : INotifyPropertyChanged
             else
             {
                 AdminNotice = admin.Message ?? "관리자 항목은 정리하지 못했어요";
-                foreach (var i in SelectedAdminItems)
+                foreach (var i in pending.AdminItems)
                     outcomes.Add(new LeftoverOutcome(i.Id, i.Display, i.Kind, true, false, AdminNotice, 0));
             }
         }
@@ -480,6 +514,7 @@ public sealed class UninstallViewModel : INotifyPropertyChanged
         Stage = UninstallStage.List;
         OpenDialog = Dialog.None;
         Scan = null;
+        Pending = null;
         UserReport = null;
         AdminNotice = null;
         AdminBackupPath = null;

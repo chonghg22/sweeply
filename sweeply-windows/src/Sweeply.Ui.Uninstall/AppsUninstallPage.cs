@@ -22,6 +22,10 @@ public sealed class AppsUninstallPage : UserControl
     private readonly ContentControl _dialogHost = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     private AppListView? _list;
     private UninstallStage? _shown;
+    private UninstallViewModel.Dialog _shownDialog;
+    private object? _shownSubject;
+    private IInputElement? _focusBehind;
+    private DateTime _dialogOpenedAt;
     private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(1) };
 
     public AppsUninstallPage(UninstallViewModel model)
@@ -38,8 +42,17 @@ public sealed class AppsUninstallPage : UserControl
         _clock.Tick += (_, _) => { if (Model.Stage == UninstallStage.Running && Model.RunResult is null) Render(force: true); };
         Loaded += (_, _) => _clock.Start();
         Unloaded += (_, _) => _clock.Stop();
+        PreviewKeyDown += (_, e) => { if (ShouldSwallowKey(e.Key, e.IsRepeat, DateTime.UtcNow)) e.Handled = true; };
         Render();
     }
+
+    /// <summary>
+    /// 확인 창이 떠 있을 때 Enter · Space 자동 반복과 창이 뜬 직후의 Enter · Space를 먹는다(본 창의 확인 창과 같은 규칙).
+    /// 이 화면은 확인 창을 직접 띄우므로 본 창의 규칙이 닿지 않는다.
+    /// </summary>
+    internal bool ShouldSwallowKey(Key key, bool isRepeat, DateTime utcNow) =>
+        Model.OpenDialog != UninstallViewModel.Dialog.None
+        && DialogKeys.ShouldSwallow(key, isRepeat, _shownDialog == UninstallViewModel.Dialog.None ? TimeSpan.Zero : utcNow - _dialogOpenedAt);
 
     private void Render() => Render(force: false);
 
@@ -65,7 +78,23 @@ public sealed class AppsUninstallPage : UserControl
         }
         _shown = stage;
         _ = force;
-        // 확인 창
+        RenderDialog();
+    }
+
+    private void RenderDialog()
+    {
+        object? subject = Model.OpenDialog switch
+        {
+            UninstallViewModel.Dialog.None => null,
+            UninstallViewModel.Dialog.ConfirmClean => Model.Pending,
+            _ => Model.Plan,
+        };
+        // 같은 것을 묻는 창은 다시 만들지 않는다(뒤에서 목록이 바뀔 때마다 초점이 튀지 않게)
+        if (Model.OpenDialog == _shownDialog && ReferenceEquals(subject, _shownSubject)) return;
+        if (_shownDialog == UninstallViewModel.Dialog.None) _focusBehind = Keyboard.FocusedElement;
+        _shownDialog = Model.OpenDialog;
+        _shownSubject = subject;
+        _dialogOpenedAt = DateTime.UtcNow;
         UIElement? dialog = Model.OpenDialog switch
         {
             UninstallViewModel.Dialog.ConfirmUninstall => UninstallConfirm(),
@@ -75,12 +104,15 @@ public sealed class AppsUninstallPage : UserControl
         };
         _dialogHost.Content = dialog;
         _dialogLayer.Visibility = dialog is null ? Visibility.Collapsed : Visibility.Visible;
+        // 덮기만 하면 키보드 · UI 자동화는 뒤 화면에 닿는다 — 본 창의 확인 창처럼 뒤를 막는다
+        _body.IsEnabled = dialog is null;
+        if (dialog is null) { _focusBehind?.Focus(); _focusBehind = null; }
         if (dialog is FrameworkElement fe) fe.Loaded += (_, _) => FocusDefault(fe);
     }
 
     private static void FocusDefault(FrameworkElement dialog)
     {
-        // 기본 단추에 초점(Enter = 기본 단추, Esc = 취소)
+        // 기본 단추(취소)에 초점. 정리 · 제거는 그 단추를 직접 눌러야 한다
         foreach (var b in FindButtons(dialog)) if (b.IsDefault) { b.Focus(); Keyboard.Focus(b); return; }
     }
 
@@ -176,9 +208,7 @@ public sealed class AppsUninstallPage : UserControl
         if (plan.RunningProcesses.Count > 0)
             body.Children.Add(InfoBar($"{string.Join(", ", plan.RunningProcesses.Take(3))}이(가) 실행 중이에요.", "먼저 앱을 종료하면 제거 프로그램이 깔끔하게 끝나요.", "caution"));
         var ok = Btn(store ? "제거" : "제거 프로그램 열기", accent: true, click: () => _ = Model.StartUninstallAsync());
-        ok.IsDefault = true;
         var cancel = Btn("취소", click: Model.CloseDialog);
-        cancel.IsCancel = true;
         return DialogFrame(body, ok, cancel, 560);
     }
 
@@ -195,9 +225,7 @@ public sealed class AppsUninstallPage : UserControl
         if (plan.RunningProcesses.Count > 0)
             body.Children.Add(InfoBar($"{string.Join(", ", plan.RunningProcesses.Take(3))}이(가) 실행 중이에요.", "먼저 앱을 종료하면 제거 프로그램이 깔끔하게 끝나요.", "caution"));
         var ok = Btn("관리자 권한으로 제거", AppListView.ShieldGlyph, accent: true, click: () => _ = Model.StartUninstallAsync());
-        ok.IsDefault = true;
         var cancel = Btn("취소", click: Model.CloseDialog);
-        cancel.IsCancel = true;
         return DialogFrame(body, ok, cancel, 580);
     }
 
@@ -210,14 +238,14 @@ public sealed class AppsUninstallPage : UserControl
             .Fg("TextFillColorSecondaryBrush").Also(t => t.TextWrapping = TextWrapping.Wrap).M(0, 0, 0, 12));
         body.Children.Add(InfoBar("", "설치 폴더와 앱 목록의 등록(Uninstall 키)도 흔적으로 보여요. 관리자 영역은 처음엔 꺼져 있고, 고르면 정리할 때 확인 창이 한 번 떠요.", "neutral"));
         var ok = Btn("흔적 찾기", accent: true, click: () => _ = Model.StartBrokenCleanupAsync());
-        ok.IsDefault = true;
         var cancel = Btn("취소", click: Model.CloseDialog);
-        cancel.IsCancel = true;
         return DialogFrame(body, ok, cancel, 560);
     }
 
     internal static Border DialogFrame(UIElement body, Button ok, Button cancel, double width)
     {
+        cancel.IsDefault = true; // Enter · Esc 모두 취소
+        cancel.IsCancel = true;
         ok.HorizontalAlignment = HorizontalAlignment.Stretch;
         cancel.HorizontalAlignment = HorizontalAlignment.Stretch;
         var buttons = new Grid { Margin = new Thickness(24, 20, 24, 24) };

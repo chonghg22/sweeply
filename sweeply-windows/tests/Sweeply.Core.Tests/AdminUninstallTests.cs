@@ -413,7 +413,7 @@ public class AdminUninstallFlowTests
         var svc = new ElevatedService(app.Env, null, new FakeTrasher(Path.Combine(app.Base, "bin")), FakeApp.TestPolicy(FakeUninstaller()));
         var scan = new LeftoverScanner(app.Env).Scan(notes);
         var adminId = scan.Items.First(i => i.RequiresAdmin && i.Kind == LeftoverKind.folder).Id;
-        var req = new ElevationRequest { Session = "s", Op = ElevationOps.Clean, App = notes, ItemIds = [adminId], BrokenApp = true };
+        var req = new ElevationRequest { Session = "s", Op = ElevationOps.Clean, App = notes, ItemIds = [adminId], Seen = SeenItem.From(scan, [adminId]), BrokenApp = true };
         // 제거 프로그램이 있는데 "고장"이라고 주장 → 거부
         Assert.Contains("아직 설치", svc.Handle(req, "s").Error);
         Assert.True(Directory.Exists(Path.Combine(app.ProgramFiles, "Lumen Notes")));
@@ -452,7 +452,7 @@ public class AdminUninstallFlowTests
         var admin = folders.First(f => f.RequiresAdmin);
         var reply = new ElevatedService(env, null, new FakeTrasher(Path.Combine(app.Base, "bin"))).Handle(new ElevationRequest
         {
-            Session = "s", App = scan.App, ItemIds = [admin.Id],
+            Session = "s", App = scan.App, ItemIds = [admin.Id], Seen = SeenItem.From(scan, [admin.Id]),
         }, "s");
         Assert.True(reply.Accepted, reply.Error);
         Assert.False(reply.Outcomes.Single().Done);

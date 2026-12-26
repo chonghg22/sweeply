@@ -145,21 +145,26 @@ public sealed partial class Cleaner
     {
         var report = new CleanReport();
         var targets = new List<string>();
+        var seen = new Dictionary<string, LargeFile>(StringComparer.OrdinalIgnoreCase);
         foreach (var id in fileIds.Order(StringComparer.Ordinal))
         {
             var f = result.File(id);
             if (f is null) report.SkippedItems.Add(new(id, "스캔 결과에 없는 항목"));
-            else targets.Add(f.Path);
+            else { targets.Add(f.Path); seen[f.Path] = f; }
         }
+        // 확인 창이 보여 준 그 파일인지: 스캔 뒤 같은 이름으로 바뀐 파일은 옮기지 않는다
+        string? Changed(string path, GuardedItem item) =>
+            seen[path] is var f && FileWalker.Stat(item.FinalPath) is { } now && now.Length == f.Size && (f.Modified is null || now.LastWriteTime == f.Modified)
+                ? null : "스캔한 뒤 바뀐 파일이라 옮기지 않음";
         if (targets.Count > 0)
-            report.Merge(Remove(targets, Mode.MoveToRecycleBin, TrashGuard(), isCancelled));
+            report.Merge(Remove(targets, Mode.MoveToRecycleBin, TrashGuard(), isCancelled, changed: Changed));
         return report;
     }
 
     // ---- 경로 단위(내부 전용) ----
 
     internal CleanReport Remove(IReadOnlyList<string> paths, Mode mode, PathGuard guard, Func<bool>? isCancelled = null,
-        bool allowDirectories = false, Func<string, string>? display = null)
+        bool allowDirectories = false, Func<string, string>? display = null, Func<string, GuardedItem, string?>? changed = null)
     {
         var report = new CleanReport();
         var done = new List<string>();
@@ -175,6 +180,11 @@ public sealed partial class Cleaner
             if (item is null)
             {
                 report.SkippedItems.Add(new(shown, rejection.Describe()));
+                continue;
+            }
+            if (changed?.Invoke(path, item) is { } why)
+            {
+                report.SkippedItems.Add(new(shown, why));
                 continue;
             }
             // 같은 항목이 두 번 오거나 이미 지운 폴더 안이면 건너뛴다

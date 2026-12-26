@@ -42,7 +42,7 @@ internal sealed class LeftoversView : UserControl
         var bottom = Card(Row(null, summary, H(Btn("건너뛰기", click: () => _ = vm.BackToListAsync()).M(0, 0, 8, 0), go), 0), new Thickness(16, 10, 12, 10)).M(0, 12, 0, 0);
         var foot = V(bottom);
         if (scan.Items.Any(i => i.RequiresAdmin))
-            foot.Children.Add(T("관리자 영역은 고른 항목의 번호(ID)만 도우미에게 넘겨요. 도우미가 그 자리에서 다시 찾은 결과와 맞는 것만 정리하고, 경로를 넘겨받지 않아요.", "Secondary", 12)
+            foot.Children.Add(T("관리자 영역은 고른 항목의 번호(ID)와 화면에 보인 판정만 도우미에게 넘겨요. 도우미가 그 자리에서 다시 찾은 결과와 맞는 것만 정리하고, 경로를 넘겨받지 않아요.", "Secondary", 12)
                 .Also(t => t.TextWrapping = TextWrapping.Wrap).M(2, 8, 0, 0));
         DockPanel.SetDock(foot, Dock.Bottom);
         page.Children.Add(foot);
@@ -51,7 +51,7 @@ internal sealed class LeftoversView : UserControl
         string name = AppNames.CleanName(app.Name);
         list.Children.Add(Card(Row(Glyph(vm.Broken ? "\uE90F" : "\uE73E", 20, vm.Broken ? "Sw.Warn" : "SystemFillColorSuccessBrush").M(4, 0, 0, 0),
             V(T(vm.Broken ? $"{name} · 고장 난 앱 정리" : $"{name}을(를) 제거했어요", "BodyStrong"),
-              T(vm.Broken ? "제거 프로그램 파일이 없어 앱은 그대로 두고 남은 흔적만 찾았어요. 고른 것만 정리해요(강제 삭제 없음)."
+              T(vm.Broken ? "제거 프로그램 파일이 없어 설치 폴더까지 흔적으로 찾았어요. 고른 것만 정리해요(강제 삭제 없음)."
                   : vm.IsAdminRun ? "관리자 권한으로 공식 제거 프로그램을 실행했고, 앱 목록에서 사라졌어요. 이름 · 게시자 · 설치 경로 · 제품 코드로 남은 흔적을 찾았어요."
                   : "제거 프로그램이 끝났고 앱 목록에서 사라졌어요. 이름 · 게시자 · 설치 경로 · 제품 코드로 남은 흔적을 찾았어요.", "Secondary")
                 .Also(t => t.TextWrapping = TextWrapping.Wrap).M(0, 2, 0, 0)), null)));
@@ -110,15 +110,17 @@ internal sealed class LeftoversView : UserControl
         UIElement header = V(head, T(sub, "Secondary").Also(t => t.TextWrapping = TextWrapping.Wrap).M(0, 2, 0, 0));
         if (kind == "admin")
         {
-            var selectable = items.Where(vm.CanSelect).ToList();
-            int on = selectable.Count(i => vm.Selection.Contains(i.Id));
+            // 확실한 항목만 한꺼번에 켠다. 함께 쓰는 곳 · 이름만 비슷한 곳은 하나씩 직접 고른다
+            var group = items.Where(vm.InAdminGroup).ToList();
+            int on = items.Count(i => vm.CanSelect(i) && vm.Selection.Contains(i.Id));
+            bool allOn = group.Count > 0 && group.All(i => vm.Selection.Contains(i.Id));
             var all = new CheckBox
             {
-                IsThreeState = true, IsChecked = on == 0 ? false : on == selectable.Count ? true : null, IsEnabled = selectable.Count > 0,
+                IsThreeState = true, IsChecked = on == 0 ? false : allOn ? true : null, IsEnabled = group.Count > 0 || on > 0,
                 VerticalAlignment = VerticalAlignment.Center, MinWidth = 0, Padding = new Thickness(0),
             };
             // 화면 읽기 프로그램의 Toggle은 Click 없이 IsChecked만 바꾼다. 상태가 바뀌는 모든 길에서 고른 목록을 맞춘다.
-            RoutedEventHandler toggled = (_, _) => vm.ToggleAdminGroup(on < selectable.Count);
+            RoutedEventHandler toggled = (_, _) => vm.ToggleAdminGroup(group.Count > 0 && !allOn);
             all.Checked += toggled;
             all.Unchecked += toggled;
             all.Indeterminate += toggled;
@@ -164,7 +166,8 @@ internal sealed class LeftoversConfirmDialog : UserControl
     public LeftoversConfirmDialog(UninstallViewModel vm)
     {
         var app = vm.Target!;
-        var sel = vm.SelectedItems.ToList();
+        var pending = vm.Pending!; // 창을 띄울 때 고정한 목록 — 확인하면 정확히 이것만 정리한다
+        var sel = pending.Items;
         var folders = sel.Where(t => t.Kind is LeftoverKind.folder or LeftoverKind.file).ToList();
         var links = sel.Where(t => t.Kind == LeftoverKind.shortcut).ToList();
         var regs = sel.Where(t => t.IsRegistry).ToList();
@@ -177,20 +180,25 @@ internal sealed class LeftoversConfirmDialog : UserControl
         body.Children.Add(T("모두 되돌릴 수 있게 정리해요. 고르지 않은 곳(이름만 비슷 · 함께 쓰는 곳 등)은 그대로 둬요.", "Body").Fg("TextFillColorSecondaryBrush").M(0, 0, 0, 14));
 
         var table = new StackPanel();
-        void Line(StackPanel into, string glyph, string what, string count, Border where, string size)
+        void Line(StackPanel into, string glyph, string what, string count, Border where, string size, IEnumerable<LeftoverItem> items)
         {
             where.Margin = new Thickness(0, 0, 16, 0);
             var s = T(size, "SizeText"); s.MinWidth = 72;
             var label = T(what, "BodyStrong");
             var r = Row(null, H(Glyph(glyph, 16).M(0, 0, 12, 0), label, T("  " + count, "Secondary").VCenter()), H(where, s), 0);
             r.Margin = new Thickness(14, 9, 14, 9);
+            // 모양은 그대로 두고, 줄에 마우스를 올리거나 화면 읽기 프로그램으로 들으면 정리할 항목을 모두 볼 수 있다
+            string names = string.Join("\n", items.Select(i => i.Display));
+            r.Background = System.Windows.Media.Brushes.Transparent;
+            r.ToolTip = names;
+            System.Windows.Automation.AutomationProperties.SetHelpText(label, names);
             into.Children.Add(r);
             into.Children.Add(Divider());
         }
-        if (folders.Count > 0) Line(table, "", "폴더 · 파일", $"{folders.Count}개", Tag("휴지통으로", "neutral"), Bytes(sized.Where(t => t.Kind != LeftoverKind.shortcut).Sum(t => t.Size)));
-        if (links.Count > 0) Line(table, "", "바로가기", $"{links.Count}개", Tag("휴지통으로", "neutral"), Bytes(sized.Where(t => t.Kind == LeftoverKind.shortcut).Sum(t => t.Size)));
-        if (regs.Count > 0) Line(table, "", "레지스트리 키", $"{regs.Count}개", Tag(".reg 백업 후 삭제", "neutral"), "—");
-        var total = Row(null, T("모두 합쳐", "BodyStrong"), T(Bytes(vm.SelectedBytes), "SizeText", 16), 0);
+        if (folders.Count > 0) Line(table, "", "폴더 · 파일", $"{folders.Count}개", Tag("휴지통으로", "neutral"), Bytes(sized.Where(t => t.Kind != LeftoverKind.shortcut).Sum(t => t.Size)), folders);
+        if (links.Count > 0) Line(table, "", "바로가기", $"{links.Count}개", Tag("휴지통으로", "neutral"), Bytes(sized.Where(t => t.Kind == LeftoverKind.shortcut).Sum(t => t.Size)), links);
+        if (regs.Count > 0) Line(table, "", "레지스트리 키", $"{regs.Count}개", Tag(".reg 백업 후 삭제", "neutral"), "—", regs);
+        var total = Row(null, T("모두 합쳐", "BodyStrong"), T(Bytes(pending.Bytes), "SizeText", 16), 0);
         total.Margin = new Thickness(14, 10, 14, 10);
         table.Children.Add(total);
         body.Children.Add(new Border { Child = table, CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), ClipToBounds = true }
@@ -205,17 +213,15 @@ internal sealed class LeftoversConfirmDialog : UserControl
             body.Children.Add(T("레지스트리 백업 위치", "Secondary"));
             body.Children.Add(Code(BackupHint(vm, app)).M(0, 4, 0, 12));
         }
-        var admins = vm.SelectedAdminItems.ToList();
+        var admins = pending.AdminItems.ToList();
         if (admins.Count > 0)
             body.Children.Add(InfoBar($"관리자 영역 {admins.Count}개는 관리자 도우미가 정리해요.",
-                "‘정리하기’를 누르면 Windows 확인 창(UAC)이 한 번 떠요. " + UacGuide.HowToCheck + " 도우미에게는 항목 번호(ID)만 넘기고, 도우미가 그 자리에서 다시 찾아 맞는 것만 정리해요. ‘아니요’를 누르면 관리자 항목은 그대로 둬요.", "caution"));
+                "‘정리하기’를 누르면 Windows 확인 창(UAC)이 한 번 떠요. " + UacGuide.HowToCheck + " 도우미에게는 항목 번호(ID)와 화면에 보인 판정만 넘기고, 도우미가 그 자리에서 다시 찾아 맞는 것만 정리해요. ‘아니요’를 누르면 관리자 항목은 그대로 둬요.", "caution"));
         body.Children.Add(InfoBar("", "파일 · 바로가기는 휴지통으로 옮겨요. 휴지통에 넣을 수 없는 파일(너무 큼 · 휴지통 꺼짐 등)은 지우지 않고 건너뛰어요. 레지스트리 키는 .reg로 백업한 뒤 지우고, 백업에 실패하면 그 키는 지우지 않아요.", "neutral"));
         var ok = admins.Count > 0
             ? Btn("정리하기 (관리자 확인 1번)", AppListView.ShieldGlyph, accent: true, click: () => _ = vm.ConfirmCleanAsync())
             : Btn("정리하기", accent: true, click: () => _ = vm.ConfirmCleanAsync());
-        ok.IsDefault = true; // 앱 안의 정리 전 확인 창은 기본 단추가 '정리하기'(확정된 결정)
         var cancel = Btn("취소", click: vm.CloseDialog);
-        cancel.IsCancel = true;
         Content = AppsUninstallPage.DialogFrame(body, ok, cancel, 640);
     }
 

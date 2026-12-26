@@ -9,7 +9,7 @@ namespace Sweeply.App.Views;
 
 /// <summary>
 /// 정리 전 확인(초안 2-clean-confirm): 무엇을 · 어디로(바로 삭제 / 휴지통 비우기 = 영구) · 얼마나.
-/// 기본 단추는 '정리하기'(Enter), Esc · '취소'는 아무것도 하지 않는다.
+/// 기본 단추는 '취소'(Enter · Esc)이고 아무것도 하지 않는다. 정리는 '정리하기'를 직접 눌러야 한다.
 /// '주의' 항목과 휴지통 비우기가 들어 있으면 경고를 보여 준다.
 /// </summary>
 public sealed class CleanConfirmDialog : UserControl
@@ -52,7 +52,6 @@ public sealed class CleanConfirmDialog : UserControl
         body.Children.Add(InfoBar("", "캐시 · 임시 파일은 휴지통을 거치지 않고 바로 지워요. 사용 중인 파일은 건너뛰어요. 브라우저를 닫으면 더 많이 지울 수 있어요.", "neutral"));
 
         var ok = Btn("정리하기", "\uE74D", accent: true).Named("정리하기");
-        ok.IsDefault = true;
         ok.Click += (_, _) => close(true);
         var cancel = Btn("취소").Named("취소");
         cancel.Click += (_, _) => close(false);
@@ -60,7 +59,7 @@ public sealed class CleanConfirmDialog : UserControl
     }
 }
 
-/// <summary>큰 파일 → 휴지통 확인. 기본 단추는 '휴지통으로 이동'.</summary>
+/// <summary>큰 파일 → 휴지통 확인. 기본 단추는 '취소'.</summary>
 public sealed class TrashConfirmDialog : UserControl
 {
     public TrashConfirmDialog(TrashPlan plan, Action<bool> close)
@@ -90,7 +89,6 @@ public sealed class TrashConfirmDialog : UserControl
         body.Children.Add(InfoBar("", "휴지통이 꺼져 있거나 파일이 휴지통 크기보다 크면 옮기지 않고 건너뛰어요. 영구 삭제로 바꾸지 않아요.", "neutral"));
 
         var ok = Btn("휴지통으로 이동", "\uE74D", accent: true).Named("휴지통으로 이동");
-        ok.IsDefault = true;
         ok.Click += (_, _) => close(true);
         var cancel = Btn("취소").Named("취소");
         cancel.Click += (_, _) => close(false);
