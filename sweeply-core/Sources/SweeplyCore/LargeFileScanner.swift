@@ -52,6 +52,14 @@ public struct LargeFileScanner: Sendable {
         ["Library", "Music/Music", "Music/iTunes", "Movies/TV"].map { home.appendingPathComponent($0) }
     }
 
+    /// 살펴볼 폴더로 고른 곳이 빼는 폴더(`excluded`)이거나 패키지, 또는 그 안이다.
+    public struct SkippedRootError: LocalizedError {
+        public let folder: String
+        public var errorDescription: String? {
+            "\(folder): ~/Library, 음악 · TV 보관함, 패키지(.app · 사진 보관함 등) 안에서는 큰 파일을 찾지 않아요."
+        }
+    }
+
     public func scan(
         progress: @Sendable (ScanProgress) -> Void = { _ in },
         isCancelled: @Sendable () -> Bool = { false }
