@@ -28,6 +28,7 @@ public enum PathRejection
     IdentityMismatch,
     Unverifiable,
     CaseSensitiveDirectory,
+    HoldsProtected,
 }
 
 public static class PathRejectionText
@@ -58,6 +59,7 @@ public static class PathRejectionText
         PathRejection.NotFixedDrive => "고정 로컬 드라이브가 아님",
         PathRejection.IdentityMismatch => "검사한 항목과 실제 항목이 다름",
         PathRejection.CaseSensitiveDirectory => "대소문자를 구분하는 폴더의 경로는 이번 버전에서 지원하지 않음",
+        PathRejection.HoldsProtected => "안에 보호된 폴더나 동기화 폴더가 있어 통째로 정리하지 않음",
         PathRejection.Unverifiable => "확인할 수 없음",
         _ => r.ToString(),
     };

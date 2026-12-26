@@ -63,6 +63,7 @@ internal enum GuardAccess
 /// <item>대소문자 구분을 사용하거나 그 상태를 확인할 수 없는 폴더의 경로는 거부한다.</item>
 /// <item>OneDrive 루트 아래, 클라우드 placeholder · 오프라인 속성 파일은 열지 않고 거부한다.</item>
 /// <item>보호 폴더(드라이브 루트, 프로필, AppData, 알려진 폴더, 허용 루트 자체 …)는 거부, Windows 폴더 · System Volume Information · $Recycle.Bin 아래는 무조건 거부.</item>
+/// <item>보호 폴더나 클라우드 동기화 루트를 <b>품고 있는</b> 상위 폴더도 거부한다(통째로 옮기면 함께 사라지므로).</item>
 /// </list>
 /// </summary>
 public sealed class PathGuard
@@ -325,6 +326,7 @@ public sealed class PathGuard
             {
                 rejection = DirectoryCaseRejection(Win32.DirectoryCaseFlags(h));
                 if (rejection != PathRejection.None) return null;
+                if (HoldsProtected(final)) { rejection = PathRejection.HoldsProtected; return null; }
             }
 
             keep = true;
@@ -386,6 +388,10 @@ public sealed class PathGuard
     }
 
     private bool IsCloudRoot(string normalized) => _cloudRoots.Any(e => PathSyntax.IsSameOrUnder(normalized, e));
+
+    /// <summary>이 폴더 안에 보호 폴더 · 동기화 루트가 (지금 실제로) 있는지. 없는지 확실하지 않으면 있는 것으로 본다.</summary>
+    private bool HoldsProtected(string final) => _protected.Concat(_cloudRoots).Any(p => PathSyntax.IsStrictlyUnder(p, final)
+        && (Win32.TryGetEntryInfo(PathSyntax.ToExtended(p), out _, out _, out var err) || MapError(err) != PathRejection.NotFound));
 
     private bool IsExcluded(string normalized) => _excluded.Any(e => PathSyntax.IsSameOrUnder(normalized, e));
 

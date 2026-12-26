@@ -44,7 +44,8 @@ public sealed class JunkItemViewModel : Observable
     {
         Item = item;
         _changed = changed;
-        _selected = item.IsSelectedByDefault;
+        // 0바이트 분류는 결과 화면에서 숨는다 — 보이지 않는 것이 정리 계획에 들어가지 않게 고르지 않는다
+        _selected = item.IsSelectedByDefault && item.Size > 0;
     }
 
     public JunkItem Item { get; }

@@ -8,9 +8,9 @@ namespace Sweeply.Core.Elevation;
 /// <item>세션 값이 이 연결의 인사와 같아야 한다(다른 연결 · 예전 요청을 다시 보내기 거부).</item>
 /// <item>앱 정보는 길이 · 꼴만 받는다(이름 · 게시자는 제어 문자 없는 짧은 글, 제품 코드는 GUID, 키 이름에 <c>\</c> 없음).
 ///   설치 위치는 경로가 아니라 "힌트"다 — 스캐너가 앱 이름과 맞는 정해진 꼴(<c>Program Files\&lt;게시자&gt;\&lt;앱&gt;</c> …)일 때만 후보로 쓴다.</item>
-/// <item>항목 ID는 <c>[frs]:[0-9a-f]{16}</c> 꼴만, 최대 500개. 경로는 받지 않는다.</item>
+/// <item>항목 ID는 <c>[frs]:[0-9a-f]{16}</c> 꼴만, 최대 500개. 경로는 받지 않는다. 항목마다 화면에서 본 판정(<see cref="SeenItem"/>)이 있어야 한다.</item>
 /// <item>도우미가 관리자 영역을 <b>다시 찾고</b>(이 PC의 실제 위치 · 실제 앱 목록), 앱이 아직 설치돼 있으면 거부한다.</item>
-/// <item>다시 찾은 결과에 같은 ID로 있는 관리자 항목만 <see cref="Cleaner.CleanLeftovers"/>(같은 PathGuard · .reg 백업 · 휴지통 규칙)로 정리한다.</item>
+/// <item>다시 찾은 결과에 같은 ID로 있고 확신도 · 경고가 화면에서 본 것과 같은 관리자 항목만 <see cref="Cleaner.CleanLeftovers"/>(같은 PathGuard · .reg 백업 · 휴지통 규칙)로 정리한다.</item>
 /// <item>제거(<c>op: uninstall</c>): 앱 정보만 받고, HKLM Uninstall 키를 다시 읽어 명령을 직접 만든다(<see cref="MachineUninstallCommand"/>).</item>
 /// </list>
 /// </summary>
@@ -56,6 +56,7 @@ public sealed partial class ElevatedService
         if (request.ItemIds.Count > MaxItems) return Reject("고른 항목이 너무 많음");
         foreach (var id in request.ItemIds)
             if (id is null || !LeftoverScanner.IdPattern().IsMatch(id)) return Reject("항목 ID가 아닌 값이 들어 있음(경로 등은 받지 않음)");
+        if (ReadSeen(request) is not { } seen) return Reject("확인할 때 본 판정이 항목과 맞지 않음");
 
         // Win32 앱은 키 이름이 있어야 "사라졌는지" 판정할 수 있다(없으면 무조건 '제거됨'이 되는 길을 막는다)
         if (request.App.Source != AppSource.msix && request.App.KeyName is null) return Reject("앱의 레지스트리 키 이름이 없음");
@@ -78,7 +79,13 @@ public sealed partial class ElevatedService
             return Reject("다시 찾은 관리자 항목 중에 고른 ID가 없음");
 
         var cleaner = new Cleaner(_env, _trasher) { InventoryForLeftovers = _inventory };
-        var report = cleaner.CleanLeftovers(ids, fresh, admin: true);
+        // 비교 기준은 방금 찾은 결과가 아니라 사용자가 확인할 때 본 판정이다 — 그 사이에 다른 앱의 데이터가 들어온 폴더는 건너뛴다
+        var confirmed = fresh with
+        {
+            Items = fresh.Items.Where(i => seen.ContainsKey(i.Id))
+                .Select(i => i with { Kind = seen[i.Id].Kind, Confidence = seen[i.Id].Confidence, Warning = seen[i.Id].Warning }).ToList(),
+        };
+        var report = cleaner.CleanLeftovers(ids, confirmed, admin: true);
         return new ElevationReply
         {
             Accepted = true,
@@ -86,6 +93,16 @@ public sealed partial class ElevatedService
             BackupPath = report.BackupPath,
             PermanentlyDeleted = report.PermanentlyDeleted.ToList(),
         };
+    }
+
+    /// <summary>고른 ID마다 판정이 꼭 하나씩 있으면 그 목록, 아니면 null.</summary>
+    private static Dictionary<string, SeenItem>? ReadSeen(ElevationRequest request)
+    {
+        var map = new Dictionary<string, SeenItem>(StringComparer.Ordinal);
+        foreach (var s in request.Seen ?? [])
+            if (s?.Id is null || !Enum.IsDefined(s.Kind) || !Enum.IsDefined(s.Confidence) || !map.TryAdd(s.Id, s)) return null;
+        var ids = request.ItemIds!.ToHashSet(StringComparer.Ordinal);
+        return map.Count == ids.Count && ids.All(map.ContainsKey) ? map : null;
     }
 
     /// <summary>
@@ -142,7 +159,7 @@ public sealed partial class ElevatedService
     {
         if (CheckCommon(request, expectedSession, ElevationOps.Uninstall) is { } bad) return (null, bad);
         var app = request!.App;
-        if (request.ItemIds is { Count: > 0 }) return (null, "제거 요청에는 항목 ID를 받지 않음");
+        if (request.ItemIds is { Count: > 0 } || request.Seen is { Count: > 0 }) return (null, "제거 요청에는 항목 ID를 받지 않음");
         if (request.BrokenApp) return (null, "제거 요청에 고장 난 앱 표시는 쓰지 않음");
         if (app.Source is not (AppSource.win32Machine64 or AppSource.win32Machine32))
             return (null, "모든 사용자 설치 앱만 관리자 권한으로 제거함(이 사용자 앱 · 스토어 앱은 관리자가 필요 없음)");
