@@ -64,7 +64,8 @@ CI: `.github/workflows/windows.yml`(windows-latest) — 빌드, 시험(심볼릭
 앱 게시(자체 포함 단일 exe, 설치 위치는 `%LOCALAPPDATA%\Programs\Sweeply`, 관리자 불필요):
 
 ```powershell
-dotnet publish src/Sweeply.App -p:PublishProfile=win-x64     # → src/Sweeply.App/bin/publish/win-x64/Sweeply.exe
+dotnet publish src/Sweeply.Elevate -c Release -r win-x64 -o out/elevate   # 도우미 먼저(NativeAOT)
+dotnet publish src/Sweeply.App -p:PublishProfile=win-x64 "-p:SweeplyHelperPath=$PWD\out\elevate\sweeply-elevate.exe"   # → src/Sweeply.App/bin/publish/win-x64/Sweeply.exe
 dotnet run --project tools/Sweeply.Screens -- --mode real --theme dark --out shots   # 화면 캡처(정리하지 않음)
 dotnet run --project tools/Sweeply.Screens -- --mode v2 --theme light --sizes 1280x860,900x600 --out shots   # 라이트 · 다크 전 화면(창을 연 채 테마 전환)
 dotnet run --project tools/Sweeply.Screens -- --mode storage --out shots   # 저장 공간 분석(이 PC의 C: 읽기 전용 분석) 라이트 · 다크 + storage-summary.txt
@@ -154,7 +155,7 @@ $sha = (Get-Content ($zip + '.sha256')).Split(' ')[0]
 
 패키지는 Sweeply.exe와 NativeAOT sweeply-mcp.exe · sweeply-elevate.exe(관리자 도우미)를 `%LOCALAPPDATA%\Programs\Sweeply`에 나란히 둔다. 시작 메뉴 바로가기와 제거 정보는 현재 사용자에게 등록한다. Windows 설정 › 앱 › 설치된 앱에서 Sweeply를 제거하거나 설치 디렉터리의 install.ps1에 -Uninstall을 전달할 수 있다.
 
-CI(windows 워크플로)도 같은 세 exe를 산출물 `Sweeply-windows-x64` · `sweeply-mcp-win-x64` · `sweeply-elevate-win-x64`로 올린다. 공개 ZIP은 이 세 파일을 ZIP 맨 위에 넣어 만든다(`install.ps1`은 이 셋만 든 ZIP만 받는다).
+CI(windows 워크플로)도 같은 세 exe를 산출물 `Sweeply-windows-x64` · `sweeply-mcp-win-x64` · `sweeply-elevate-win-x64`로 올린다. 공개 ZIP은 이 세 파일을 ZIP 맨 위에 넣어 만든다(`install.ps1`은 이 셋만 든 ZIP만 받는다). 앱은 같은 실행에서 만든 도우미의 해시만 받아들이므로 세 파일을 **같은 워크플로 실행**에서 받고, 한 폴더에 둔 뒤 `Sweeply.exe --check-helper`의 종료 코드가 0인지 확인하고 묶는다. 도우미에 서명한다면 앱을 게시하기 전에 서명한다(서명하면 해시가 바뀐다).
 
 표시 버전(설정 › 앱, Sweeply 설정 화면)은 `VERSION` 뒤에 `Directory.Build.props`의 `SweeplyPreview`를 붙인 값이다(`0.4.0-preview.3`). 미리보기를 새로 낼 때 이 값을 올리고 정식 릴리스에서는 비운다. 업데이트 확인은 `-` 앞만 비교하므로 정식 `0.4.0`을 새 버전으로 알리지 않는다.
 
@@ -200,7 +201,8 @@ CI(windows 워크플로)도 같은 세 exe를 산출물 `Sweeply-windows-x64` ·
 - **해석 · 인자**: 셸 없이 `CreateProcessW`. 해석기(cmd · PowerShell · 스크립트 호스트 · node · python · java · AutoHotkey 등)는 거부한다. 인자에 사용자 폴더 · 임시 폴더의 경로가 있으면 거부한다. 환경 변수는 허용 목록만 알려진 폴더 값으로 확장한다.
 - **자식 환경**: 제거 프로그램에는 최소 · 고정 환경 블록을 준다. 시스템 PATH, `SystemRoot` 등, 관리자 · SYSTEM만 쓸 수 있는 TEMP(`%ProgramData%\Sweeply\UninstallTemp`, `%SystemRoot%\Temp`는 PC에 따라 Users가 자식을 지울 수 있어 쓰지 않음)만 넣고, 사용자 환경 변수는 넣지 않는다. 현재 디렉터리는 고정한 exe 폴더다. 도우미 자신의 환경도 시작할 때 같은 값으로 바꾼다.
 - **도우미 자기 보호**: 링커 `/DEPENDENTLOADFLAG:0x800`, 시작하자마자 `SetDefaultDllDirectories(System32)`, P/Invoke는 `DefaultDllImportSearchPaths(System32)`를 쓰고 지연 로드는 없다. 그래서 자기 폴더의 DLL을 읽지 않는다. 시작할 때 자기 exe와 폴더가 링크가 아닌지 확인하고, 옆에 DLL · `.local` · 매니페스트 · 설정 파일이 있으면 5로 끝난다(CI가 `version.dll`을 심어 확인). 부모 PID가 같은 폴더의 실행 파일이 아니면 요청을 받지 않는다. 앱은 UAC 창이 뜨는 동안 도우미 파일과 폴더를 핸들로 고정한다.
-- **남는 위험**: 도우미는 사용자 범위 설치라 사용자가 쓸 수 있는 폴더(`%LOCALAPPDATA%\Programs\Sweeply`)에 있다. 같은 사용자 권한의 악성 프로세스가 UAC를 띄우기 **전에** `sweeply-elevate.exe` 자체를 바꿔치기하고 사용자가 UAC에서 '예'를 누르면 막을 수 없다. 특히 표준 사용자가 관리자 암호를 입력하는 PC에서는 실제 권한 상승이 된다. 관리자 아닌 앱은 관리자 전용 위치에 복사할 수 없으므로 실행 직전 복사로는 해결되지 않는다. 정식 배포 전에 도우미를 Program Files(관리자만 쓰기)에 설치하거나 서명된 서비스 · 예약 작업으로 옮겨야 한다. 코드 서명은 UAC 표시에만 도움이 된다(바꿔치기한 exe도 똑같이 '알 수 없는 게시자'로 보인다). 그때까지는 UAC 창의 프로그램 이름(`sweeply-elevate`. 서명 없는 exe에 Windows가 파일 이름과 파일 설명 중 무엇을 보일지는 문서로 정해져 있지 않아 파일 설명도 `Sweeply 관리자 도우미`로 맞추고 앱은 둘 다 안내한다), 게시자(알 수 없음)와 위치(`…\Programs\Sweeply\sweeply-elevate.exe`)를 확인하라고 안내한다.
+- **도우미 바꿔치기 확인**: 게시한 `Sweeply.exe`에는 함께 빌드한 도우미의 SHA-256이 들어 있다(`SweeplyHelperPath`, 없으면 게시가 실패한다). 앱은 도우미를 핸들로 고정하고 **그 핸들에서** 해시를 읽어 같을 때만, 고정한 채로 UAC를 띄운다. 도우미만 바꿔 뒀으면 UAC 창이 뜨기 전에 멈추고 다시 설치하라고 안내한다. `Sweeply.exe --check-helper`는 창 · UAC 없이 이 확인만 한다(종료 코드 0 맞음, 10 없음, 11 다름, 12 해시 없는 개발 빌드).
+- **남는 위험**: 앱과 도우미는 사용자가 쓸 수 있는 폴더(`%LOCALAPPDATA%\Programs\Sweeply`)에 있다. 같은 사용자 권한의 악성 프로세스가 `Sweeply.exe`까지 바꾸거나, 실행 중인 앱의 메모리를 고치거나, Sweeply와 상관없이 비슷한 이름의 UAC 창을 직접 띄우고 사용자가 '예'를 누르면 막을 수 없다. 특히 표준 사용자가 관리자 암호를 입력하는 PC에서는 실제 권한 상승이 된다. 정식 배포 전에 앱과 도우미를 함께 Program Files(관리자만 쓰기)에 설치하면 파일 바꿔치기는 막을 수 있다(설치 · 업데이트마다 UAC 1번). 가짜 UAC 창을 구별하려면 코드 서명으로 게시자를 표시해야 한다. 그때까지는 UAC 창의 프로그램 이름(`sweeply-elevate`. 서명 없는 exe에 Windows가 파일 이름과 파일 설명 중 무엇을 보일지는 문서로 정해져 있지 않아 파일 설명도 `Sweeply 관리자 도우미`로 맞추고 앱은 둘 다 안내한다), 게시자(알 수 없음)와 위치(`…\Programs\Sweeply\sweeply-elevate.exe`)를 확인하라고 안내한다.
 
 ### 시험
 

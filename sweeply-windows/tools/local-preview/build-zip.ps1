@@ -21,11 +21,6 @@ if (Test-Path -LiteralPath $app) { throw 'Use a fresh package output directory.'
 $windows = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 Push-Location -LiteralPath $windows
 try {
-    $appFlags = @()
-    if ($Fixture) { $appFlags += '-p:SweeplyPreviewFixture=true' }
-    dotnet publish src/Sweeply.App -p:PublishProfile=win-x64 -o $app @appFlags
-    if ($LASTEXITCODE -ne 0) { throw "Sweeply.exe publish failed ($LASTEXITCODE)." }
-
     $flags = @()
     if ($ManagedMcp) {
         $flags = @(
@@ -44,7 +39,20 @@ try {
     dotnet publish src/Sweeply.Elevate -c Release -r win-x64 -o $elevate @elevateFlags
     if ($LASTEXITCODE -ne 0) { throw "sweeply-elevate.exe publish failed ($LASTEXITCODE)." }
 
+    # Sweeply.exe에는 바로 위에서 만든 도우미의 SHA-256이 들어간다(앱은 해시가 같은 도우미만 UAC로 띄운다). 그래서 앱을 마지막에 만든다
+    $helper = Join-Path $elevate 'sweeply-elevate.exe'
+    $appFlags = @("-p:SweeplyHelperPath=$helper")
+    if ($Fixture) { $appFlags += '-p:SweeplyPreviewFixture=true' }
+    dotnet publish src/Sweeply.App -p:PublishProfile=win-x64 -o $app @appFlags
+    if ($LASTEXITCODE -ne 0) { throw "Sweeply.exe publish failed ($LASTEXITCODE)." }
+
     $payload = @((Join-Path $app 'Sweeply.exe'), (Join-Path $mcp 'sweeply-mcp.exe'), (Join-Path $elevate 'sweeply-elevate.exe'))
+    # ZIP에 넣을 세 파일을 한 폴더에 두고 짝이 맞는지 확인한다(UAC · 창 없음)
+    $pair = Join-Path $out 'pair-check'
+    New-Item -ItemType Directory -Path $pair | Out-Null
+    Copy-Item -LiteralPath $payload -Destination $pair
+    $check = Start-Process -FilePath (Join-Path $pair 'Sweeply.exe') -ArgumentList '--check-helper' -PassThru -Wait
+    if ($check.ExitCode -ne 0) { throw "Sweeply.exe does not match sweeply-elevate.exe ($($check.ExitCode))." }
     if (!$Fixture) { Copy-Item -LiteralPath (Join-Path $windows 'install.ps1') -Destination $out }
     Compress-Archive -LiteralPath $payload -DestinationPath $zip -CompressionLevel Fastest
     $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash

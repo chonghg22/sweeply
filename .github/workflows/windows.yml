@@ -54,9 +54,46 @@ jobs:
       - name: Test
         run: dotnet test Sweeply.slnx -c Release --no-build --logger "trx;LogFileName=results.trx" --logger "console;verbosity=normal"
 
+      - name: 관리자 도우미 NativeAOT 게시(인자 검사 연기 시험)
+        run: |
+          dotnet publish src/Sweeply.Elevate -c Release -r win-x64 -o out/elevate
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $files = Get-ChildItem out/elevate -File -Filter *.exe
+          if ($files.Count -ne 1 -or $files[0].Name -ne 'sweeply-elevate.exe') { $files | Format-Table Name; Write-Error "도우미 exe가 아님"; exit 1 }
+          Write-Host ("sweeply-elevate.exe {0:N1} MB" -f ($files[0].Length / 1MB))
+          # 인자가 꼴에 맞지 않으면 아무것도 하지 않고 2로 끝난다(경로를 인자로 받지 않음)
+          $p = Start-Process out/elevate/sweeply-elevate.exe -ArgumentList '--path', 'C:\Windows', '--parent', '100' -PassThru -Wait
+          if ($p.ExitCode -ne 2) { Write-Error "도우미가 잘못된 인자를 거부하지 않음($($p.ExitCode))"; exit 1 }
+          # 단일 파일이어야 한다(옆에 DLL이 없어야 한다)
+          $dlls = Get-ChildItem out/elevate -File | Where-Object { $_.Extension -in '.dll', '.json' }
+          if ($dlls) { $dlls | Format-Table Name; Write-Error "도우미 옆에 DLL · 설정 파일이 있음(단일 파일이 아님)"; exit 1 }
+          # DLL 심기: 도우미 옆에 version.dll(깨진 파일)을 두면 읽지 않고(System32만 검색) 자기 점검에서 5로 끝나야 한다
+          $planted = Join-Path $env:RUNNER_TEMP 'elevate-planted'
+          New-Item -ItemType Directory -Force $planted | Out-Null
+          Copy-Item out/elevate/sweeply-elevate.exe $planted
+          [IO.File]::WriteAllBytes((Join-Path $planted 'version.dll'), [byte[]](1..64))
+          [IO.File]::WriteAllBytes((Join-Path $planted 'bcrypt.dll'), [byte[]](1..64))
+          $p = Start-Process (Join-Path $planted 'sweeply-elevate.exe') -ArgumentList '--pipe', ('sweeply-elevate-' + ('0' * 32)), '--parent', '100' -PassThru -Wait
+          if ($p.ExitCode -ne 5) { Write-Error "심어 둔 DLL 옆에서 도우미가 자기 점검으로 거부하지 않음($($p.ExitCode))"; exit 1 }
+          Write-Host "도우미: 단일 파일 · DLL 심기 거부(5) 확인"
+          # UAC 안내(UacGuide)가 말하는 이름 = NativeAOT exe의 파일 설명
+          $d = (Get-Item out/elevate/sweeply-elevate.exe).VersionInfo.FileDescription
+          if ($d -ne 'Sweeply 관리자 도우미') { Write-Error "도우미 파일 설명이 안내와 다름: $d"; exit 1 }
+
+      - name: sweeply-elevate 올리기(NativeAOT)
+        uses: actions/upload-artifact@v4
+        with:
+          name: sweeply-elevate-win-x64
+          path: sweeply-windows/out/elevate/sweeply-elevate.exe
+          if-no-files-found: error
+
       - name: 앱 게시(자체 포함 단일 exe) · 실행 연기 시험
         run: |
-          dotnet publish src/Sweeply.App -p:PublishProfile=win-x64 -o out/app
+          # 앱에는 함께 배포할 도우미의 SHA-256이 들어간다. 도우미 없이 게시하면 실패해야 한다.
+          $helper = (Resolve-Path out/elevate/sweeply-elevate.exe).Path
+          $refused = dotnet publish src/Sweeply.App -p:PublishProfile=win-x64 -o out/app-nohash 2>&1 | Out-String
+          if ($LASTEXITCODE -eq 0 -or $refused -notmatch 'SweeplyHelperPath') { Write-Host $refused; Write-Error "도우미 해시 없는 앱 게시가 막히지 않음"; exit 1 }
+          dotnet publish src/Sweeply.App -p:PublishProfile=win-x64 "-p:SweeplyHelperPath=$helper" -o out/app
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $files = Get-ChildItem out/app -File
           if ($files.Count -ne 1 -or $files[0].Name -ne 'Sweeply.exe') { $files | Format-Table Name, Length; Write-Error "단일 exe가 아님"; exit 1 }
@@ -69,10 +106,32 @@ jobs:
           Write-Host "창 제목: $($p.MainWindowTitle) · 응답: $($p.Responding)"
           $null = $p.CloseMainWindow()
           if (-not $p.WaitForExit(15000)) { $p.Kill(); Write-Error "창을 닫아도 끝나지 않음"; exit 1 }
-          dotnet publish src/Sweeply.App -p:PublishProfile=win-arm64 -o out/app-arm64
+          dotnet publish src/Sweeply.App -p:PublishProfile=win-arm64 "-p:SweeplyHelperPath=$helper" -o out/app-arm64
           if ($LASTEXITCODE -ne 0) { exit 1 }
           dotnet build tools/Sweeply.Screens -c Release
           if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: 도우미 바꿔치기 거부(게시된 Sweeply.exe + sweeply-elevate.exe, UAC 없음)
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'helper-pair'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item out/app/Sweeply.exe $dir
+          $helper = Join-Path $dir 'sweeply-elevate.exe'
+          function Test-Helper([int]$Want, [string]$What) {
+            $p = Start-Process (Join-Path $dir 'Sweeply.exe') -ArgumentList '--check-helper' -PassThru
+            if (-not $p.WaitForExit(60000)) { $p.Kill(); Write-Error "$What : 끝나지 않음"; exit 1 }
+            if ($p.ExitCode -ne $Want) { Write-Error "$What : 종료 코드 $($p.ExitCode), 기대 $Want"; exit 1 }
+            Write-Host "$What : $Want"
+          }
+          Test-Helper 10 '도우미 없음'
+          Copy-Item out/elevate/sweeply-elevate.exe $helper
+          Test-Helper 0 '함께 빌드한 도우미'
+          $bytes = [IO.File]::ReadAllBytes($helper)
+          $bytes[$bytes.Length - 1] = $bytes[$bytes.Length - 1] -bxor 1
+          [IO.File]::WriteAllBytes($helper, $bytes)
+          Test-Helper 11 '한 바이트 바꾼 도우미'
+          Copy-Item "$env:SystemRoot/System32/whoami.exe" $helper -Force
+          Test-Helper 11 '다른 exe로 바꿔치기'
 
       - name: 앱 올리기
         uses: actions/upload-artifact@v4
@@ -154,39 +213,6 @@ jobs:
           name: uninstall-screens
           path: sweeply-windows/screens/*.png
           if-no-files-found: ignore
-
-      - name: 관리자 도우미 NativeAOT 게시(인자 검사 연기 시험)
-        run: |
-          dotnet publish src/Sweeply.Elevate -c Release -r win-x64 -o out/elevate
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          $files = Get-ChildItem out/elevate -File -Filter *.exe
-          if ($files.Count -ne 1 -or $files[0].Name -ne 'sweeply-elevate.exe') { $files | Format-Table Name; Write-Error "도우미 exe가 아님"; exit 1 }
-          Write-Host ("sweeply-elevate.exe {0:N1} MB" -f ($files[0].Length / 1MB))
-          # 인자가 꼴에 맞지 않으면 아무것도 하지 않고 2로 끝난다(경로를 인자로 받지 않음)
-          $p = Start-Process out/elevate/sweeply-elevate.exe -ArgumentList '--path', 'C:\Windows', '--parent', '100' -PassThru -Wait
-          if ($p.ExitCode -ne 2) { Write-Error "도우미가 잘못된 인자를 거부하지 않음($($p.ExitCode))"; exit 1 }
-          # 단일 파일이어야 한다(옆에 DLL이 없어야 한다)
-          $dlls = Get-ChildItem out/elevate -File | Where-Object { $_.Extension -in '.dll', '.json' }
-          if ($dlls) { $dlls | Format-Table Name; Write-Error "도우미 옆에 DLL · 설정 파일이 있음(단일 파일이 아님)"; exit 1 }
-          # DLL 심기: 도우미 옆에 version.dll(깨진 파일)을 두면 읽지 않고(System32만 검색) 자기 점검에서 5로 끝나야 한다
-          $planted = Join-Path $env:RUNNER_TEMP 'elevate-planted'
-          New-Item -ItemType Directory -Force $planted | Out-Null
-          Copy-Item out/elevate/sweeply-elevate.exe $planted
-          [IO.File]::WriteAllBytes((Join-Path $planted 'version.dll'), [byte[]](1..64))
-          [IO.File]::WriteAllBytes((Join-Path $planted 'bcrypt.dll'), [byte[]](1..64))
-          $p = Start-Process (Join-Path $planted 'sweeply-elevate.exe') -ArgumentList '--pipe', ('sweeply-elevate-' + ('0' * 32)), '--parent', '100' -PassThru -Wait
-          if ($p.ExitCode -ne 5) { Write-Error "심어 둔 DLL 옆에서 도우미가 자기 점검으로 거부하지 않음($($p.ExitCode))"; exit 1 }
-          Write-Host "도우미: 단일 파일 · DLL 심기 거부(5) 확인"
-          # UAC 안내(UacGuide)가 말하는 이름 = NativeAOT exe의 파일 설명
-          $d = (Get-Item out/elevate/sweeply-elevate.exe).VersionInfo.FileDescription
-          if ($d -ne 'Sweeply 관리자 도우미') { Write-Error "도우미 파일 설명이 안내와 다름: $d"; exit 1 }
-
-      - name: sweeply-elevate 올리기(NativeAOT)
-        uses: actions/upload-artifact@v4
-        with:
-          name: sweeply-elevate-win-x64
-          path: sweeply-windows/out/elevate/sweeply-elevate.exe
-          if-no-files-found: error
 
       - name: NativeAOT 게시 · 실행(엔진 연기 시험 + 읽기 전용 CLI)
         run: |

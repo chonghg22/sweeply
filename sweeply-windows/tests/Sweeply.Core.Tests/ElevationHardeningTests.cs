@@ -237,6 +237,82 @@ public class ElevationHardeningTests
     }
 
     [Fact]
+    public void SwappedHelperIsRefusedBeforeUac()
+    {
+        string dir = TempDir("helperhash");
+        try
+        {
+            string exe = Path.Combine(dir, HelperLauncher.HelperFileName);
+            File.WriteAllText(exe, "MZ genuine");
+            string expected = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(exe)));
+            using (var pin = HelperLauncher.PinVerified(exe, expected.ToLowerInvariant()))
+            {
+                // 확인한 뒤 UAC 창이 떠 있는 동안: 덮어쓰기 · 이름 바꾸기 · 폴더 바꿔치기 불가
+                Assert.ThrowsAny<IOException>(() => File.WriteAllText(exe, "MZ evil"));
+                Assert.ThrowsAny<IOException>(() => File.Move(exe, exe + ".old"));
+                Assert.ThrowsAny<IOException>(() => Directory.Move(dir, dir + "2"));
+                Assert.Equal(expected, Convert.ToHexString(pin.Sha256()));
+            }
+            // UAC 전에 바꿔 둔 도우미(같은 이름 · 같은 크기)
+            File.WriteAllText(exe, "MZ g3nuine");
+            Assert.Contains("다시 설치", Assert.Throws<InvalidDataException>(() => HelperLauncher.PinVerified(exe, expected)).Message);
+            // 거부한 뒤에는 고정을 풀어 다시 설치할 수 있다
+            File.WriteAllText(exe, "MZ genuine");
+            HelperLauncher.PinVerified(exe, expected).Dispose();
+            Assert.Throws<InvalidDataException>(() => HelperLauncher.PinVerified(exe, "")); // 값이 비었으면 통과시키지 않는다
+            HelperLauncher.PinVerified(exe, null).Dispose();                               // 개발 빌드: 고정만
+            File.Delete(exe);
+            Assert.Throws<FileNotFoundException>(() => HelperLauncher.PinVerified(exe, expected));
+        }
+        finally { FakeApp.SafeDeleteTree(dir); }
+    }
+
+    [Fact]
+    public void HelperWithALeftoverWritableMappingIsNotPinned()
+    {
+        // 쓰기 매핑만 남기고 파일 핸들을 닫아, 해시를 확인한 뒤 내용을 바꾸려는 시도
+        string dir = TempDir("helpermap");
+        try
+        {
+            string exe = Path.Combine(dir, HelperLauncher.HelperFileName);
+            File.WriteAllBytes(exe, new byte[8192]);
+            string expected = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(exe)));
+            var map = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateFromFile(exe, FileMode.Open);
+            using (var view = map.CreateViewAccessor())
+            {
+                map.Dispose();
+                Assert.ThrowsAny<IOException>(() => HelperLauncher.PinVerified(exe, expected));
+                view.Write(0, (byte)1);
+            }
+            Assert.Throws<InvalidDataException>(() => HelperLauncher.PinVerified(exe, expected));
+        }
+        finally { FakeApp.SafeDeleteTree(dir); }
+    }
+
+    [Fact]
+    public async Task SwappedHelperIsReportedAsAFailureNotAsDeclined()
+    {
+        var client = new ElevationClient(_ => throw new InvalidDataException("도우미가 다름"), ElevationPipe.AdminOnlySddl);
+        var app = new AppIdentity { Name = "Lumen", Source = AppSource.win32Machine64, KeyName = "Lumen" };
+        var result = await client.UninstallAsync(app, stopWaiting: TestContext.Current.CancellationToken);
+        Assert.Equal(AdminUninstallStatus.Failed, result.Status);
+        Assert.Contains("도우미가 다름", result.Message);
+    }
+
+    [Fact]
+    public void HelperHashComesFromTheAppsOwnMetadata()
+    {
+        Assert.Null(HelperLauncher.ExpectedFrom([new("Other", "x")]));
+        Assert.Equal("AB", HelperLauncher.ExpectedFrom([new("Other", "x"), new(HelperLauncher.HashMetadataKey, "AB")]));
+        Assert.Equal("", HelperLauncher.ExpectedFrom([new(HelperLauncher.HashMetadataKey, null)])); // 빈 값은 '개발 빌드'로 보지 않는다
+        // 빌드가 넣는 이름과 코드가 읽는 이름이 같고, 띄우는 길은 항상 확인을 거친다
+        var csproj = File.ReadAllText(Path.Combine(FakeApp.WindowsDir(), @"src\Sweeply.App\Sweeply.App.csproj"));
+        Assert.Contains($"<AssemblyMetadata Include=\"{HelperLauncher.HashMetadataKey}\"", csproj);
+        var launcher = File.ReadAllText(Path.Combine(FakeApp.WindowsDir(), @"src\Sweeply.Core\Elevation\HelperLauncher.cs"));
+        Assert.Contains("using var pin = PinVerified(exe, ExpectedSha256);", launcher);
+    }
+
+    [Fact]
     public void AdminFoldersAreNotCreatedUnderUserOwnedParents()
     {
         // 사용자 소유 폴더(임시 폴더) 아래에는 관리자 폴더를 두지 않는다(상위 폴더를 사용자가 바꿀 수 있음)
