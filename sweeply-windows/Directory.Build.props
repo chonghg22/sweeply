@@ -10,6 +10,8 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AnalysisLevel>latest</AnalysisLevel>
     <Deterministic>true</Deterministic>
+    <!-- 코드 서명(SignPath) 조건: 모든 exe의 제품 이름은 프로젝트 이름 하나여야 한다. 프로젝트마다 덮어쓰지 않는다(CI가 확인). -->
+    <Product>Sweeply</Product>
     <InvariantGlobalization>false</InvariantGlobalization>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <VersionFile>$(MSBuildThisFileDirectory)..\VERSION</VersionFile>
