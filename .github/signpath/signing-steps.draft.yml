@@ -1,5 +1,7 @@
 # 비활성 초안: 워크플로가 아니다. 승인 뒤 windows.yml의 build-test 단계 목록에 옮긴다.
 # 릴리스마다 수동 실행(workflow_dispatch) + SignPath에서 수동 승인 2번(도우미, 앱 · MCP).
+# 승인 대기가 요청마다 최대 3600초라, windows.yml build-test의 `timeout-minutes: 20`도 함께 바꿔야 한다(안 바꾸면 대기 중에 job이 끊긴다):
+#   timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 180 || 20 }}
 # signpath/github-action-submit-signing-request v3 = f6fab66967157cd0cb21458b70a4dcf0d0c273eb
 
 # ── 자리 1: 도우미 NativeAOT 게시 뒤, 앱 게시 전 ──
@@ -34,6 +36,12 @@
     wait-for-completion-timeout-in-seconds: 3600
     # action 경로는 저장소 뿌리 기준(job의 working-directory가 적용되지 않는다). 서명한 파일이 원본을 덮어쓴다.
     output-artifact-directory: sweeply-windows/out/elevate
+
+- name: 도우미 서명 확인(앱에 해시를 넣기 전)
+  if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+  run: |
+    $s = Get-AuthenticodeSignature out/elevate/sweeply-elevate.exe
+    if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch 'SignPath Foundation') { Write-Error "도우미가 서명되지 않음: $($s.Status)"; exit 1 }
 
 # ── 자리 2: Sweeply.exe · sweeply-mcp.exe 게시와 시험 뒤, ZIP을 묶기 전 ──
 - name: 서명 전 앱 · MCP 모으기
@@ -72,3 +80,11 @@
   run: |
     Copy-Item out/signed/Sweeply.exe out/app/Sweeply.exe -Force
     Copy-Item out/signed/sweeply-mcp.exe out/mcp-aot/sweeply-mcp.exe -Force
+
+- name: 세 exe 서명 확인(ZIP을 묶기 전)
+  if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+  run: |
+    foreach ($f in 'out/app/Sweeply.exe', 'out/mcp-aot/sweeply-mcp.exe', 'out/elevate/sweeply-elevate.exe') {
+      $s = Get-AuthenticodeSignature $f
+      if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch 'SignPath Foundation') { Write-Error "$f 가 서명되지 않음: $($s.Status)"; exit 1 }
+    }
