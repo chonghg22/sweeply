@@ -248,7 +248,8 @@ public final class Cleaner: @unchecked Sendable {
             }
             // 폴더를 통째로 지울 때 그 안에 다른 볼륨(디스크 이미지 · 네트워크 드라이브)이 붙어 있으면
             // 그 볼륨의 파일까지 지워진다. 그런 폴더는 건너뛴다.
-            if mode == .delete, !isLink, Cleaner.crossesVolume(canonical) {
+            // 스캔에 나온 폴더 자체가 볼륨이 붙은 자리면 지울 항목은 이미 그 볼륨 안에 있다(홈과 볼륨이 다르다).
+            if mode == .delete, !isOnHomeVolume(canonical) || (!isLink && Cleaner.crossesVolume(canonical)) {
                 report.skipped.append(.init(path: display(target), reason: "다른 볼륨이 연결된 폴더라 건너뜀"))
                 continue
             }
@@ -286,6 +287,14 @@ public final class Cleaner: @unchecked Sendable {
     }
 
     func display(_ url: URL) -> String { tildePath(url, home: home) }
+
+    /// 항목이 든 폴더가 홈 폴더와 같은 볼륨인지. 알 수 없으면 false(지우지 않는다).
+    private func isOnHomeVolume(_ path: String) -> Bool {
+        var parent = stat(), homeStat = stat()
+        guard lstat((path as NSString).deletingLastPathComponent, &parent) == 0,
+              lstat(home.path, &homeStat) == 0 else { return false }
+        return parent.st_dev == homeStat.st_dev
+    }
 
     /// 폴더가 부모 폴더와 다른 볼륨이거나(그 자리에 볼륨이 붙음), 안 어딘가에 다른 볼륨이 붙어 있으면 true.
     /// 심볼릭 링크는 따라가지 않는다. 폴더가 아니면 false.
