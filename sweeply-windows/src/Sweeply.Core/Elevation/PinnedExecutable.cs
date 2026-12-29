@@ -51,8 +51,8 @@ public sealed partial class PinnedExecutable : IDisposable
         _handles.Clear();
     }
 
-    /// <summary>exe를 고정한다. <paramref name="checkAcl"/>를 끄는 것은 시험(사용자 소유 임시 폴더)에서만.</summary>
-    public static (PinnedExecutable? Pin, string? Error) Open(string path, bool checkAcl = true, bool folder = false)
+    /// <summary>exe를 고정한다. <paramref name="checkAcl"/>를 끄는 것은 시험(사용자 소유 임시 폴더)과 해시로 확인하는 도우미에서만. <paramref name="what"/>은 오류 문구의 대상 이름.</summary>
+    public static (PinnedExecutable? Pin, string? Error) Open(string path, bool checkAcl = true, bool folder = false, string what = "제거 프로그램")
     {
         if (!Path.IsPathFullyQualified(path) || !PathSyntax.TryNormalize(path, out var normalized, out _))
             return (null, "실행 파일 경로가 올바르지 않음");
@@ -76,8 +76,8 @@ public sealed partial class PinnedExecutable : IDisposable
                     int err = Marshal.GetLastPInvokeError();
                     h.Dispose();
                     return (null, err == 32 /* SHARING_VIOLATION */
-                        ? $"{(isFile ? "제거 프로그램" : "경로의 폴더")}을(를) 다른 프로그램이 바꾸려고 열어 두고 있어 실행하지 않음"
-                        : $"{(isFile ? "제거 프로그램" : "경로의 폴더")}을(를) 열 수 없음({new Win32Exception(err).Message})");
+                        ? $"{(isFile ? what : "경로의 폴더")}을(를) 다른 프로그램이 바꾸려고 열어 두고 있어 실행하지 않음"
+                        : $"{(isFile ? what : "경로의 폴더")}을(를) 열 수 없음({new Win32Exception(err).Message})");
                 }
                 handles.Add(h);
                 if (!GetFileInformationByHandle(h, out var info)) return (null, "파일 정보를 읽을 수 없음");
@@ -96,7 +96,7 @@ public sealed partial class PinnedExecutable : IDisposable
                 if (checkAcl)
                 {
                     var role = isFile ? AclRole.Executable : i == parts.Length - (folder ? 1 : 2) ? AclRole.ParentFolder : AclRole.Ancestor;
-                    if (CheckAcl(h, role, isFile ? "제거 프로그램 파일" : $"상위 폴더({final})") is { } bad) return (null, bad);
+                    if (CheckAcl(h, role, isFile ? what + " 파일" : $"상위 폴더({final})") is { } bad) return (null, bad);
                 }
                 previousFinal = final;
             }

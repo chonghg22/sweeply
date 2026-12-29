@@ -370,6 +370,12 @@ public class AdminUninstallFlowTests
         await vm.StartUninstallAsync();
         Assert.Equal(UninstallStatus.Failed, vm.RunResult!.Status);
         Assert.Contains("바뀌어", vm.RunResult.Message);
+        // 띄우지 않았으면 끝난 것처럼 말하지 않는다
+        Assert.True(vm.NeverStarted);
+        Assert.Contains("시작하지 못했", vm.RunHeader);
+        Assert.Equal("실행하려던 명령", vm.RunCommandLabel);
+        Assert.StartsWith(vm.RunResult.Message + ". ", vm.RunExplanation);
+        Assert.DoesNotContain("제거가 끝났다면", vm.RunExplanation);
         Assert.True(File.Exists(app.StudioExe));
     }
 

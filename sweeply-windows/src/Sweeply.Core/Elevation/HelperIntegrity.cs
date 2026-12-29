@@ -28,7 +28,7 @@ public static partial class HelperIntegrity
     public static string? Check(string? exePath, bool singleFile)
     {
         if (exePath is null) return "도우미 경로를 알 수 없음";
-        var (pin, error) = PinnedExecutable.Open(exePath, checkAcl: false);
+        var (pin, error) = PinnedExecutable.Open(exePath, checkAcl: false, what: "관리자 도우미");
         if (pin is null) return "도우미 위치 확인 실패: " + error;
         using (pin)
         {

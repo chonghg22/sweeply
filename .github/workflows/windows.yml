@@ -299,6 +299,28 @@ jobs:
           path: sweeply-windows/out/mcp-aot/sweeply-mcp.exe
           if-no-files-found: error
 
+      - name: 배포 ZIP 묶기(짝을 확인한 세 파일)
+        run: |
+          # 세 파일을 다른 실행의 산출물과 섞지 않도록 여기서 묶는다. 공개 ZIP은 이 산출물을 그대로 쓴다.
+          $dir = 'out/release-files'
+          New-Item -ItemType Directory -Force $dir, out/release | Out-Null
+          Copy-Item out/app/Sweeply.exe, out/mcp-aot/sweeply-mcp.exe, out/elevate/sweeply-elevate.exe $dir
+          $p = Start-Process (Resolve-Path "$dir/Sweeply.exe").Path -ArgumentList '--check-helper' -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); Write-Error "짝 확인이 끝나지 않음"; exit 1 }
+          if ($p.ExitCode -ne 0) { Write-Error "Sweeply.exe와 sweeply-elevate.exe의 짝이 맞지 않음($($p.ExitCode))"; exit 1 }
+          $zip = 'out/release/Sweeply-windows-x64-preview.zip'
+          Compress-Archive -Path "$dir/*.exe" -DestinationPath $zip
+          "$((Get-FileHash $zip -Algorithm SHA256).Hash)  Sweeply-windows-x64-preview.zip" | Set-Content "$zip.sha256" -Encoding ascii
+          Copy-Item install.ps1 out/release
+          Get-ChildItem out/release | Format-Table Name, Length
+
+      - name: 배포 ZIP 올리기
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sweeply-windows-x64-preview
+          path: sweeply-windows/out/release/*
+          if-no-files-found: error
+
       - name: 시험 결과 올리기
         if: always()
         uses: actions/upload-artifact@v4

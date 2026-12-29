@@ -255,11 +255,11 @@ public class ElevationHardeningTests
             }
             // UAC 전에 바꿔 둔 도우미(같은 이름 · 같은 크기)
             File.WriteAllText(exe, "MZ g3nuine");
-            Assert.Contains("다시 설치", Assert.Throws<InvalidDataException>(() => HelperLauncher.PinVerified(exe, expected)).Message);
+            Assert.Contains("새로 받아", Assert.Throws<HelperMismatchException>(() => HelperLauncher.PinVerified(exe, expected)).Message);
             // 거부한 뒤에는 고정을 풀어 다시 설치할 수 있다
             File.WriteAllText(exe, "MZ genuine");
             HelperLauncher.PinVerified(exe, expected).Dispose();
-            Assert.Throws<InvalidDataException>(() => HelperLauncher.PinVerified(exe, "")); // 값이 비었으면 통과시키지 않는다
+            Assert.Throws<HelperMismatchException>(() => HelperLauncher.PinVerified(exe, "")); // 값이 비었으면 통과시키지 않는다
             HelperLauncher.PinVerified(exe, null).Dispose();                               // 개발 빌드: 고정만
             File.Delete(exe);
             Assert.Throws<FileNotFoundException>(() => HelperLauncher.PinVerified(exe, expected));
@@ -284,7 +284,7 @@ public class ElevationHardeningTests
                 Assert.ThrowsAny<IOException>(() => HelperLauncher.PinVerified(exe, expected));
                 view.Write(0, (byte)1);
             }
-            Assert.Throws<InvalidDataException>(() => HelperLauncher.PinVerified(exe, expected));
+            Assert.Throws<HelperMismatchException>(() => HelperLauncher.PinVerified(exe, expected));
         }
         finally { FakeApp.SafeDeleteTree(dir); }
     }
@@ -292,11 +292,64 @@ public class ElevationHardeningTests
     [Fact]
     public async Task SwappedHelperIsReportedAsAFailureNotAsDeclined()
     {
-        var client = new ElevationClient(_ => throw new InvalidDataException("도우미가 다름"), ElevationPipe.AdminOnlySddl);
+        var client = new ElevationClient(_ => throw new HelperMismatchException("AA", "BB"), ElevationPipe.AdminOnlySddl);
         var app = new AppIdentity { Name = "Lumen", Source = AppSource.win32Machine64, KeyName = "Lumen" };
         var result = await client.UninstallAsync(app, stopWaiting: TestContext.Current.CancellationToken);
         Assert.Equal(AdminUninstallStatus.Failed, result.Status);
-        Assert.Contains("도우미가 다름", result.Message);
+        Assert.Contains("새로 받아", result.Message);
+    }
+
+    [Fact]
+    public async Task UnreadableHelperIsAFailureNotAnUnhandledError()
+    {
+        // 다른 프로그램이 파일 일부를 잠가 고정은 되지만 해시를 읽을 수 없는 경우(디스크 읽기 오류도 같은 길)
+        string dir = TempDir("helperlock");
+        try
+        {
+            string exe = Path.Combine(dir, HelperLauncher.HelperFileName);
+            File.WriteAllBytes(exe, new byte[8192]);
+            using var other = new FileStream(exe, FileMode.Open, FileAccess.Read, FileShare.Read);
+            other.Lock(0, 4096);
+            var client = new ElevationClient(_ => { HelperLauncher.PinVerified(exe, "AA").Dispose(); throw new InvalidOperationException("읽히면 안 됨"); }, ElevationPipe.AdminOnlySddl);
+            var app = new AppIdentity { Name = "Lumen", Source = AppSource.win32Machine64, KeyName = "Lumen" };
+            Assert.Equal(AdminUninstallStatus.Failed, (await client.UninstallAsync(app, stopWaiting: TestContext.Current.CancellationToken)).Status);
+            other.Unlock(0, 4096);
+        }
+        finally { FakeApp.SafeDeleteTree(dir); }
+    }
+
+    [Fact]
+    public void BusyHelperMessageNamesTheHelper()
+    {
+        string dir = TempDir("helperbusy");
+        try
+        {
+            string exe = Path.Combine(dir, HelperLauncher.HelperFileName);
+            File.WriteAllText(exe, "x");
+            using var writer = new FileStream(exe, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+            string message = Assert.ThrowsAny<IOException>(() => HelperLauncher.PinVerified(exe, "AA")).Message;
+            Assert.Contains("관리자 도우미", message);
+            Assert.DoesNotContain("제거 프로그램", message);
+        }
+        finally { FakeApp.SafeDeleteTree(dir); }
+    }
+
+    [Fact]
+    public void RefusedHelperIsLoggedWithBothHashes()
+    {
+        string dir = TempDir("helperlog");
+        try
+        {
+            HelperLauncher.LogMismatch(Path.Combine(dir, "Sweeply"), @"C:\x\sweeply-elevate.exe", new HelperMismatchException("AAAA", "BBBB"));
+            string log = File.ReadAllText(Path.Combine(dir, "Sweeply", "error.log"));
+            Assert.Contains(@"C:\x\sweeply-elevate.exe", log);
+            Assert.Contains("AAAA", log);
+            Assert.Contains("BBBB", log);
+            // 적을 수 없어도(폴더 자리에 파일) 예외가 새지 않는다
+            File.WriteAllText(Path.Combine(dir, "blocked"), "");
+            HelperLauncher.LogMismatch(Path.Combine(dir, "blocked"), "x", new HelperMismatchException("A", "B"));
+        }
+        finally { FakeApp.SafeDeleteTree(dir); }
     }
 
     [Fact]

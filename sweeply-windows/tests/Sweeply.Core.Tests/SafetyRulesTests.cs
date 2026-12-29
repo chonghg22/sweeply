@@ -77,6 +77,9 @@ public class SafetyRulesTests
         Assert.Contains("Path.Combine(AppContext.BaseDirectory, HelperFileName)", helper);
         Assert.Contains("lpFile = exe,", helper);
         Assert.Contains("string exe = HelperPath;", helper);
+        Assert.Contains("return Execute(pin.FinalPath, args, \"runas\");", helper);
+        Assert.Contains("fMask = SEE_MASK_CLASSKEY |", helper);
+        Assert.DoesNotContain(Sources("src"), s => !s.Rel.EndsWith("HelperLauncher.cs") && s.Text.Contains("HelperLauncher.Execute", StringComparison.Ordinal));
         Assert.Contains("if (!ArgsPattern().IsMatch(args))", helper);
         Assert.Contains("--pipe sweeply-elevate-[0-9a-f]{32} --parent [1-9][0-9]{0,9}$", helper);
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(helper, @"ShellExecuteExW\(ref info\)").Cast<Match>());
