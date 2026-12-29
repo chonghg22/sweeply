@@ -230,11 +230,12 @@ public struct JunkScanner: Sendable {
                                         targets: targets, measureURLs: targets))
         }
 
-        // 5. 사용자 캐시(남은 Caches 하위 폴더)
+        // 5. 사용자 캐시(남은 Caches 하위 폴더). 빼는 이름은 대소문자만 달라도 뺀다(더 조심하는 쪽).
+        let excludedNames = Set(excludedCacheNames.map { $0.lowercased() })
         for child in cacheChildren {
             let path = child.standardizedFileURL.path
             let name = child.lastPathComponent
-            if excludedCacheNames.contains(name) { continue }
+            if excludedNames.contains(name.lowercased()) { continue }
             if claimed.contains(path) { continue }
             // 하위 일부가 다른 분류에 들어갔으면(예: Google/Chrome) 그 부분을 뺀다
             let claimedInside = claimed.filter { $0.hasPrefix(path + "/") }

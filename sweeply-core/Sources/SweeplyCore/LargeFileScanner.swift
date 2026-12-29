@@ -52,11 +52,11 @@ public struct LargeFileScanner: Sendable {
         ["Library", "Music/Music", "Music/iTunes", "Movies/TV"].map { home.appendingPathComponent($0) }
     }
 
-    /// 살펴볼 폴더로 고른 곳이 빼는 폴더(`excluded`)이거나 패키지, 또는 그 안이다.
+    /// 살펴볼 폴더로 고른 곳이 빼는 폴더(`excluded`)이거나 숨김 폴더 · 패키지, 또는 그 안이다.
     public struct SkippedRootError: LocalizedError {
         public let folder: String
         public var errorDescription: String? {
-            "\(folder): ~/Library, 음악 · TV 보관함, 패키지(.app · 사진 보관함 등) 안에서는 큰 파일을 찾지 않아요."
+            "\(folder): ~/Library, 음악 · TV 보관함, 숨김 폴더, 패키지(.app · 사진 보관함 등) 안에서는 큰 파일을 찾지 않아요."
         }
     }
 
@@ -70,7 +70,8 @@ public struct LargeFileScanner: Sendable {
         var folder = URL(fileURLWithPath: realHome, isDirectory: true)
         for name in realRoot.dropFirst(realHome.count).split(separator: "/") {
             folder.appendPathComponent(String(name), isDirectory: true)
-            if (try? folder.resourceValues(forKeys: [.isPackageKey]))?.isPackage == true { return true }
+            let v = try? folder.resourceValues(forKeys: [.isPackageKey, .isHiddenKey])
+            if v?.isPackage == true || v?.isHidden == true { return true }
         }
         return false
     }
@@ -99,7 +100,10 @@ public struct LargeFileScanner: Sendable {
         let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey,
                                       .totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .fileSizeKey,
                                       .contentModificationDateKey]
-        let excludedPaths = Set(excluded.map { $0.standardizedFileURL.path })
+        // 디스크에 적힌 표기로 견준다(대소문자만 다른 폴더도 빼려고). 없는 폴더는 적힌 그대로 둔다.
+        let excludedPaths = Set(excluded.map {
+            URL(fileURLWithPath: PathGuard.realPath($0.path) ?? $0.path).standardizedFileURL.path
+        })
         let unreadableBox = UnreadableBox()
         guard let enumerator = FileManager.default.enumerator(
             at: root, includingPropertiesForKeys: keys,
