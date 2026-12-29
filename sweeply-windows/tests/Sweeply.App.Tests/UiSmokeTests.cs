@@ -150,6 +150,7 @@ public partial class UiSmokeTests
                     w.Close();
                     await AppListWorksWithKeyboardAndAutomation();
                     await AutomationToggleDrivesWhatGetsCleaned();
+                    await ConfirmDialogsNeedADeliberateYes();
                 }
                 catch (Exception e)
                 {

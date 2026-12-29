@@ -398,6 +398,9 @@ public class AdminUninstallFlowTests
         // 앱 목록 등록(Uninstall 키)과 설치 폴더도 흔적으로 보인다
         Assert.Contains(vm.Scan.Items, i => i.IsRegistry && i.Display.EndsWith(FakeApp.ProductCode));
         Assert.Contains(vm.Scan.Items, i => i.Location.Equals(app.InstallDir, StringComparison.OrdinalIgnoreCase));
+        // 실행 파일이 남아 있어 아무것도 미리 고르지 않는다. 경고를 보고 직접 고른 것만 정리한다
+        Assert.Empty(vm.SelectedItems);
+        foreach (var i in vm.Scan.Items.Where(i => !i.RequiresAdmin && i.Confidence == LeftoverConfidence.exact)) vm.Toggle(i.Id, true);
         vm.AskClean();
         await vm.ConfirmCleanAsync();
         Assert.Equal(UninstallStage.Done, vm.Stage);
@@ -413,14 +416,15 @@ public class AdminUninstallFlowTests
         var svc = new ElevatedService(app.Env, null, new FakeTrasher(Path.Combine(app.Base, "bin")), FakeApp.TestPolicy(FakeUninstaller()));
         var scan = new LeftoverScanner(app.Env).Scan(notes);
         var adminId = scan.Items.First(i => i.RequiresAdmin && i.Kind == LeftoverKind.folder).Id;
-        var req = new ElevationRequest { Session = "s", Op = ElevationOps.Clean, App = notes, ItemIds = [adminId], BrokenApp = true };
+        var req = new ElevationRequest { Session = "s", Op = ElevationOps.Clean, App = notes, ItemIds = [adminId], Seen = SeenItem.From(scan, [adminId]), BrokenApp = true };
         // 제거 프로그램이 있는데 "고장"이라고 주장 → 거부
         Assert.Contains("아직 설치", svc.Handle(req, "s").Error);
         Assert.True(Directory.Exists(Path.Combine(app.ProgramFiles, "Lumen Notes")));
         // 정말 없어지면 받아 준다
         using (var k = Registry.CurrentUser.OpenSubKey(app.UninstallKey, writable: true)!)
             k.SetValue("UninstallString", $"\"{Path.Combine(app.Base, "gone", "u.exe")}\"");
-        var ok = svc.Handle(req, "s");
+        scan = new LeftoverScanner(app.Env).Scan(notes, new LeftoverScanner.Options { BrokenApp = true });
+        var ok = svc.Handle(req with { Seen = SeenItem.From(scan, [adminId]) }, "s");
         Assert.True(ok.Accepted, ok.Error);
         Assert.True(ok.Outcomes.Single().Done, ok.Outcomes.Single().Reason);
     }
@@ -452,7 +456,7 @@ public class AdminUninstallFlowTests
         var admin = folders.First(f => f.RequiresAdmin);
         var reply = new ElevatedService(env, null, new FakeTrasher(Path.Combine(app.Base, "bin"))).Handle(new ElevationRequest
         {
-            Session = "s", App = scan.App, ItemIds = [admin.Id],
+            Session = "s", App = scan.App, ItemIds = [admin.Id], Seen = SeenItem.From(scan, [admin.Id]),
         }, "s");
         Assert.True(reply.Accepted, reply.Error);
         Assert.False(reply.Outcomes.Single().Done);

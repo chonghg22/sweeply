@@ -314,10 +314,10 @@ public class ElevationHardeningTests
         var scan = new LeftoverScanner(app.Env).Scan(AppIdentity.From(app.Entry()));
         var adminId = scan.Items.First(i => i.RequiresAdmin && i.Kind == LeftoverKind.folder).Id;
         var noKey = AppIdentity.From(app.Entry()) with { KeyName = null, ProductCode = null };
-        Assert.Contains("키 이름", svc.Handle(new ElevationRequest { Session = "s", App = noKey, ItemIds = [adminId] }, "s").Error);
+        Assert.Contains("키 이름", svc.Handle(new ElevationRequest { Session = "s", App = noKey, ItemIds = [adminId], Seen = SeenItem.From(scan, [adminId]) }, "s").Error);
         // 키를 다른 이름으로 바꿔 '제거됨'처럼 보이게 해도, 같은 이름 · 게시자의 앱이 목록에 있으면 거부
         var otherKey = AppIdentity.From(app.Entry()) with { KeyName = "NotTheRealKey", ProductCode = null };
-        Assert.Contains("아직 설치", svc.Handle(new ElevationRequest { Session = "s", App = otherKey, ItemIds = [adminId] }, "s").Error);
+        Assert.Contains("아직 설치", svc.Handle(new ElevationRequest { Session = "s", App = otherKey, ItemIds = [adminId], Seen = SeenItem.From(scan, [adminId]) }, "s").Error);
         Assert.True(Directory.Exists(Path.Combine(app.ProgramFiles, "Lumen Notes")));
     }
 
@@ -339,7 +339,43 @@ public class ElevationHardeningTests
         _ = Registry.CurrentUser;
     }
 
+    [Fact]
+    public void CleanRequestsMustCarryExactlyWhatWasSeenForEveryItem()
+    {
+        using var app = new FakeApp(FakeUninstaller());
+        app.SimulateUninstall();
+        var scan = new LeftoverScanner(app.Env).Scan(new AppIdentity
+        {
+            Name = FakeApp.DisplayName, Publisher = FakeApp.Publisher, KeyName = FakeApp.ProductCode, Source = AppSource.win32User,
+        });
+        var item = scan.Items.Single(i => i.Location == Path.Combine(app.ProgramFiles, "Lumen Notes"));
+        var seen = SeenItem.From(scan, [item.Id]).Single();
+        var svc = new ElevatedService(app.Env, null, new FakeTrasher(Path.Combine(app.Base, "bin")));
+        var request = new ElevationRequest { Session = "s", App = scan.App, ItemIds = [item.Id], Seen = [seen] };
+        foreach (var bad in new List<SeenItem>?[] { null, [], [seen, seen], [seen with { Id = "f:0123456789abcdef" }],
+                     [seen, seen with { Id = "f:0123456789abcdef" }], [seen with { Confidence = (LeftoverConfidence)9 }], [null!] })
+            Assert.Contains("본 판정", svc.Handle(request with { Seen = bad }, "s").Error);
+        // 화면에서 본 것과 다르면(여기서는 경고가 있었다고 함) 요청은 받아도 그 항목은 건너뛴다
+        var changed = svc.Handle(request with { Seen = [seen with { Warning = "다른 경고" }] }, "s");
+        Assert.True(changed.Accepted, changed.Error);
+        Assert.Contains("판정이 바뀌었어요", Assert.Single(changed.Outcomes).Reason);
+        Assert.True(Directory.Exists(item.Location));
+        // 파이프로 오가도 판정이 그대로 전해진다
+        var sent = ElevationWire.ParseRequest(ElevationWire.Serialize(request))!;
+        Assert.Equal([seen], sent.Seen);
+        Assert.True(Assert.Single(svc.Handle(sent, "s").Outcomes).Done);
+        Assert.False(Directory.Exists(item.Location));
+    }
+
     // ---- 재확인(pr18-recheck.md) A · B ----
+
+    /// <summary>공격자도 같은 질의로 찾아 판정을 맞춰 보낼 수 있다(못 찾은 항목은 가장 그럴듯한 값으로 꾸민다)</summary>
+    private static List<SeenItem> Forge(FakeApp app, AppIdentity identity, params string[] ids)
+    {
+        var scan = new LeftoverScanner(app.Env).Scan(identity, new LeftoverScanner.Options { BrokenApp = true });
+        return ids.Select(id => scan.Item(id) is { } i ? new SeenItem(id, i.Kind, i.Confidence, i.Warning)
+            : new SeenItem(id, id[0] == 'r' ? LeftoverKind.registryKey : LeftoverKind.folder, LeftoverConfidence.exact, null)).ToList();
+    }
 
     private static (ElevationReply Reply, string Folder, string Key) ForgedClean(FakeApp app, AppIdentity forged)
     {
@@ -351,7 +387,7 @@ public class ElevationHardeningTests
         string keyId = LeftoverScanner.MakeId(LeftoverKind.registryKey, @"HKCU\" + key);
         _ = real;
         var svc = new ElevatedService(app.Env, null, new FakeTrasher(Path.Combine(app.Base, "bin")));
-        var reply = svc.Handle(new ElevationRequest { Session = "s", App = forged, ItemIds = [folderId, keyId], BrokenApp = forged.KeyName == "Fake" }, "s");
+        var reply = svc.Handle(new ElevationRequest { Session = "s", App = forged, ItemIds = [folderId, keyId], Seen = Forge(app, forged, folderId, keyId), BrokenApp = forged.KeyName == "Fake" }, "s");
         return (reply, folder, key);
     }
 
@@ -392,7 +428,7 @@ public class ElevationHardeningTests
         var admin = scan.Items.Where(i => i.RequiresAdmin && i.Blocked is null && i.Confidence == LeftoverConfidence.exact).ToList();
         var uninstallKey = Assert.Single(admin, i => i.IsRegistry && i.Display.EndsWith(FakeApp.StudioCode));
         var svc = new ElevatedService(app.Env, null, new FakeTrasher(Path.Combine(app.Base, "bin")));
-        var reply = svc.Handle(new ElevationRequest { Session = "s", App = scan.App, ItemIds = admin.Select(i => i.Id).ToList() }, "s");
+        var reply = svc.Handle(new ElevationRequest { Session = "s", App = scan.App, ItemIds = admin.Select(i => i.Id).ToList(), Seen = SeenItem.From(scan, admin.Select(i => i.Id)) }, "s");
         Assert.True(reply.Accepted, reply.Error);
         Assert.True(reply.Outcomes.Single(o => o.Id == uninstallKey.Id).Done, reply.Outcomes.Single(o => o.Id == uninstallKey.Id).Reason);
         Assert.False(app.KeyExists(RegistryHive.CurrentUser, app.StudioUninstallKey!));
@@ -460,7 +496,7 @@ public class ElevationHardeningTests
         Assert.Equal(RemovalVerdict.stillInstalled, new LeftoverScanner(app.Env).Presence(AppIdentity.From(entry), AppInventory.Scan(app.Roots, false)));
         string folderId = LeftoverScanner.MakeId(LeftoverKind.folder, app.StudioInstallDir!);
         var svc = new ElevatedService(app.Env, null, new FakeTrasher(Path.Combine(app.Base, "bin")));
-        var reply = svc.Handle(new ElevationRequest { Session = "s", App = identity, ItemIds = [folderId], BrokenApp = true }, "s");
+        var reply = svc.Handle(new ElevationRequest { Session = "s", App = identity, ItemIds = [folderId], Seen = Forge(app, identity, folderId), BrokenApp = true }, "s");
         if (reply.Accepted) Assert.All(reply.Outcomes, o => Assert.False(o.Done, o.Display));
         Assert.True(Directory.Exists(app.StudioInstallDir), reply.Error);
         Assert.True(File.Exists(app.StudioExe));
@@ -489,7 +525,7 @@ public class ElevationHardeningTests
             .Select(i => i.Id).ToList();
         Assert.NotEmpty(parentIds);
         var reply = new ElevatedService(app.Env, null, new FakeTrasher(Path.Combine(app.Base, "bin"))).Handle(
-            new ElevationRequest { Session = "s", App = probe, ItemIds = parentIds }, "s");
+            new ElevationRequest { Session = "s", App = probe, ItemIds = parentIds, Seen = SeenItem.From(scan, parentIds) }, "s");
         if (reply.Accepted) Assert.All(reply.Outcomes, o => Assert.False(o.Done, o.Display));
         Assert.True(app.KeyExists(RegistryHive.CurrentUser, app.Roots.MachineSoftware + @"\Lumen Labs\Lumen Studio"));
         Assert.True(Directory.Exists(dataChild));

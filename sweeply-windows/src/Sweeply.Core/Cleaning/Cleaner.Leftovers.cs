@@ -51,10 +51,18 @@ public sealed partial class Cleaner
                     otherSide ? (admin ? "관리자 항목이 아님" : "관리자 권한이 필요한 항목") : "다시 찾았을 때 없는 항목(이미 사라졌거나 바뀜)", 0));
                 continue;
             }
-            if (known is null || item.Confidence != known.Confidence || item.Warning != known.Warning)
+            if (known is null || item.Kind != known.Kind || item.Confidence != known.Confidence || item.Warning != known.Warning
+                || item.Contents != known.Contents)
             {
+                // 다른 관리자 계정으로 승인하면 도우미에게는 이 사용자의 앱이 보이지 않아 함께 쓰는 곳의 판정이 늘 다르다
                 outcomes.Add(new LeftoverOutcome(id, item.Display, item.Kind, item.RequiresAdmin, false,
-                    "확인한 뒤 항목의 판정이 바뀌었어요 · 다시 찾아 확인해 주세요", 0));
+                    "확인한 뒤 항목의 판정이 바뀌었어요 · 다시 찾아 확인해 주세요"
+                    + (admin ? ". 다른 관리자 계정으로 승인했다면 다시 찾아도 같아요(그 계정에서는 이 사용자의 앱을 확인할 수 없어 함께 쓰는 곳은 그대로 둬요)" : ""), 0));
+                continue;
+            }
+            if (item.Contents == LeftoverItem.UnreadableContents)
+            {
+                outcomes.Add(new LeftoverOutcome(id, item.Display, item.Kind, item.RequiresAdmin, false, "안에 든 것을 모두 확인하지 못해 통째로 정리하지 않음", 0));
                 continue;
             }
             if (item.Blocked is { } blocked)

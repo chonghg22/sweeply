@@ -28,8 +28,8 @@ public sealed class MainWindow : Window
     private Action<bool>? _closeDialog;
     internal DateTime DialogOpenedAt { get; private set; }
 
-    /// <summary>확인 창이 뜬 뒤 이 시간 안의 Enter는 무시한다(창을 연 Enter가 그대로 '정리하기'를 누르지 않게)</summary>
-    internal static readonly TimeSpan EnterGrace = TimeSpan.FromMilliseconds(400);
+    /// <summary>확인 창이 뜬 뒤 이 시간 안의 Enter · Space는 무시한다(창을 연 키가 그대로 확인 창의 단추를 누르지 않게)</summary>
+    internal static readonly TimeSpan EnterGrace = Sweeply.Ui.Uninstall.DialogKeys.Grace;
 
     public AppServices Services { get; }
     public string CurrentPage { get; private set; } = "";
@@ -144,7 +144,7 @@ public sealed class MainWindow : Window
 
     /// <summary>
     /// 창 안에 확인 창을 띄우고 결과를 기다린다. <paramref name="build"/>는 닫기 함수를 받아 창 내용을 만든다.
-    /// Esc는 취소, Enter는 창의 기본 단추(IsDefault)다.
+    /// Esc는 취소, Enter는 창의 기본 단추(IsDefault = 취소)다.
     /// </summary>
     public Task<bool> ShowDialogAsync(Func<Action<bool>, FrameworkElement> build)
     {
@@ -200,10 +200,10 @@ public sealed class MainWindow : Window
 
     /// <summary>
     /// 확인 창이 열려 있을 때 Enter · Space 자동 반복과 창이 뜬 직후의 Enter · Space를 먹는다.
-    /// 기본 단추('정리하기')는 그대로 두되, 본문의 '정리하기…'를 누른 Enter를 길게 누르고 있어도 바로 승인되지 않게 한다.
+    /// 기본 단추는 '취소'다. 본문의 '정리하기…'를 누른 Enter를 길게 누르고 있어도 창이 저절로 승인되거나 닫히지 않는다.
     /// </summary>
     internal bool ShouldSwallowKey(Key key, bool isRepeat, DateTime utcNow) =>
-        _closeDialog is not null && key is (Key.Enter or Key.Space) && (isRepeat || utcNow - DialogOpenedAt < EnterGrace);
+        _closeDialog is not null && Sweeply.Ui.Uninstall.DialogKeys.ShouldSwallow(key, isRepeat, utcNow - DialogOpenedAt);
 
     private sealed class DialogConfirmService(MainWindow window) : IConfirmService
     {

@@ -532,8 +532,18 @@ public class ElevationTests
         Source = AppSource.win32User, InstallLocation = app.InstallDir, Version = "4.2.1",
     };
 
-    private static ElevationRequest Req(FakeApp app, IEnumerable<string> ids, string session = "s") =>
-        new() { Session = session, App = Identity(app), ItemIds = ids.ToList() };
+    /// <summary>화면에서 본 판정까지 맞춘 요청(스캔에 없는 위조 ID는 그럴듯한 판정으로 꾸민다)</summary>
+    private static ElevationRequest Req(FakeApp app, IEnumerable<string> ids, string session = "s")
+    {
+        var list = ids.ToList();
+        var scan = new LeftoverScanner(app.Env).Scan(Identity(app));
+        return new()
+        {
+            Session = session, App = Identity(app), ItemIds = list,
+            Seen = list.Select(id => scan.Item(id) is { } i ? new SeenItem(id, i.Kind, i.Confidence, i.Warning)
+                : new SeenItem(id, LeftoverKind.folder, LeftoverConfidence.exact, null)).ToList(),
+        };
+    }
 
     [Fact]
     public void ProcessesOnlyRescannedAdminItems()

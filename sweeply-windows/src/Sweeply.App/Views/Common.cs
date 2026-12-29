@@ -85,6 +85,7 @@ internal static class Common
     /// <summary>ContentDialog 모양의 확인 창 틀: 본문 + 아래 단추 두 개(왼쪽이 기본 단추)</summary>
     public static Border Dialog(UIElement body, Button primary, Button secondary, double width = 560)
     {
+        secondary.IsDefault = true; // Enter는 취소. 정리 · 이동은 그 단추를 직접 눌러야 한다
         primary.HorizontalAlignment = HorizontalAlignment.Stretch;
         secondary.HorizontalAlignment = HorizontalAlignment.Stretch;
         var buttons = new Grid { Margin = new Thickness(24, 20, 24, 24) };

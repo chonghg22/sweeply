@@ -170,11 +170,16 @@ internal static unsafe partial class Win32
     /// <summary><c>subst</c>로 만든 드라이브(다른 폴더를 드라이브처럼 보이게 한 것)이면 true. 읽기만 한다.</summary>
     public static bool IsSubstDrive(string driveRoot)
     {
+        return DosDevice(driveRoot)?.StartsWith(@"\??\", StringComparison.Ordinal) == true;
+    }
+
+    /// <summary>드라이브 문자가 가리키는 장치 이름(<c>\Device\HarddiskVolume3</c>, subst면 <c>\??\C:\…</c>). 없으면 null.</summary>
+    public static string? DosDevice(string driveRoot)
+    {
         string name = driveRoot.TrimEnd('\\');
-        if (name.Length != 2 || name[1] != ':') return false;
+        if (name.Length != 2 || name[1] != ':') return null;
         char* buffer = stackalloc char[1024];
-        uint n = QueryDosDevice(name, buffer, 1024);
-        return n > 0 && new string(buffer).StartsWith(@"\??\", StringComparison.Ordinal);
+        return QueryDosDevice(name, buffer, 1024) > 0 ? new string(buffer) : null;
     }
 
     /// <summary>휴지통을 보고 비울 수 있는 드라이브 루트(예: <c>C:\</c>): 고정 드라이브이고 <c>subst</c>가 아닌 것.</summary>
@@ -218,11 +223,23 @@ internal static unsafe partial class Win32
     // ---- 도우미 ----
 
     /// <summary>링크를 따라가지 않고 연다(FILE_FLAG_OPEN_REPARSE_POINT). 실패하면 Win32 오류 코드.</summary>
-    /// <remarks>플래그는 고정(FILE_FLAG_DELETE_ON_CLOSE 같은 것을 넣을 수 없다). CreateFile은 private이라 이 입구만 쓴다.</remarks>
+    /// <remarks>플래그는 고정(FILE_FLAG_DELETE_ON_CLOSE 같은 것을 넣을 수 없다). CreateFile은 private이라 이 입구와 <see cref="OpenFollowForAttributes"/>만 쓴다.</remarks>
     public static SafeFileHandle OpenNoFollow(string extendedPath, uint access, uint share, out int error)
     {
         var h = CreateFile(extendedPath, access, share, 0, OPEN_EXISTING,
             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, 0);
+        error = h.IsInvalid ? Marshal.GetLastPInvokeError() : 0;
+        return h;
+    }
+
+    /// <summary>
+    /// 링크를 따라가 실제 대상을 연다. 속성 읽기 권한만으로 열어 지우거나 바꿀 수 없다. 보호할 곳의 실제 위치를 알아낼 때만 쓰고
+    /// (<see cref="RegisteredPath"/>), 정리할 대상에는 쓰지 않는다.
+    /// </summary>
+    public static SafeFileHandle OpenFollowForAttributes(string extendedPath, out int error)
+    {
+        var h = CreateFile(extendedPath, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS, 0);
         error = h.IsInvalid ? Marshal.GetLastPInvokeError() : 0;
         return h;
     }
@@ -287,6 +304,19 @@ internal static unsafe partial class Win32
         reparseTag = ok && (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ? data.dwReserved0 : 0;
         return ok;
     }
+
+    /// <summary><see cref="TryGetEntryInfo"/>에 더해 디스크에 적힌 긴 이름까지.</summary>
+    public static bool TryFindName(string extendedPath, out uint attributes, out uint reparseTag, out string name, out int error)
+    {
+        bool ok = TryFind(extendedPath, out var data, out error);
+        attributes = ok ? data.dwFileAttributes : 0;
+        reparseTag = ok && (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ? data.dwReserved0 : 0;
+        name = ok ? new string(data.cFileName) : "";
+        return ok;
+    }
+
+    /// <summary>다른 곳을 가리키는 reparse tag(정션 · 심볼릭 링크)인지. 클라우드 폴더의 tag는 아니다.</summary>
+    public static bool IsNameSurrogate(uint tag) => (tag & 0x20000000) != 0;
 
     public static bool TryFind(string extendedPath, out WIN32_FIND_DATAW data, out int error)
     {

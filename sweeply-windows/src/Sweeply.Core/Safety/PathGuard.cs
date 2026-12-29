@@ -63,6 +63,9 @@ internal enum GuardAccess
 /// <item>대소문자 구분을 사용하거나 그 상태를 확인할 수 없는 폴더의 경로는 거부한다.</item>
 /// <item>OneDrive 루트 아래, 클라우드 placeholder · 오프라인 속성 파일은 열지 않고 거부한다.</item>
 /// <item>보호 폴더(드라이브 루트, 프로필, AppData, 알려진 폴더, 허용 루트 자체 …)는 거부, Windows 폴더 · System Volume Information · $Recycle.Bin 아래는 무조건 거부.</item>
+/// <item>보호 폴더나 클라우드 동기화 루트를 <b>품고 있는</b> 상위 폴더도 거부한다(통째로 옮기면 함께 사라지므로).</item>
+/// <item>보호 폴더 · 동기화 루트는 등록된 꼴과 링크를 따라간 실제 위치를 모두 지킨다(<see cref="RegisteredPath"/>). 어디인지 확인하지 못한 것이 있으면
+///   무엇이 그 안인지 알 수 없으므로 모두 거부한다.</item>
 /// </list>
 /// </summary>
 public sealed class PathGuard
@@ -72,6 +75,8 @@ public sealed class PathGuard
     private readonly string[] _cloudRoots;
     private readonly string[] _excluded;
     private readonly string _systemRoot;
+    /// <summary>보호할 폴더 가운데 실제 위치를 확인하지 못한 것이 있음</summary>
+    private readonly bool _protectionUnresolved;
 
     internal sealed record ResolvedRoot(string Path, ulong Volume, Guid FileId);
 
@@ -87,17 +92,22 @@ public sealed class PathGuard
         _systemRoot = PathSyntax.TryNormalize(Environment.GetFolderPath(Environment.SpecialFolder.Windows), out var w, out _)
             ? w : @"C:\Windows";
 
-        var prot = new List<string>();
-        foreach (var p in (protectedPaths ?? []).Concat(AlwaysProtected()))
-            AddBothForms(prot, p);
-        _protected = prot.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-
-        var od = new List<string>();
-        foreach (var p in cloudRoots ?? []) AddBothForms(od, p);
-        _cloudRoots = od.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        var excl = new List<string>();
-        foreach (var p in excludedRoots ?? []) AddBothForms(excl, p);
-        _excluded = excl.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        bool unresolved = false;
+        string[] FormsOf(IEnumerable<string> paths)
+        {
+            var list = new List<string>();
+            foreach (var p in paths.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                var r = RegisteredPath.Of(p);
+                list.AddRange(r.Forms);
+                unresolved |= r.Unresolved;
+            }
+            return list.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+        _protected = FormsOf((protectedPaths ?? []).Concat(AlwaysProtected()));
+        _cloudRoots = FormsOf(cloudRoots ?? []);
+        _excluded = FormsOf(excludedRoots ?? []);
+        _protectionUnresolved = unresolved;
     }
 
     private static IEnumerable<string> AlwaysProtected()
@@ -117,17 +127,6 @@ public sealed class PathGuard
         if (!string.IsNullOrEmpty(users)) yield return users;
         var temp = Environment.GetEnvironmentVariable("TEMP");
         if (!string.IsNullOrEmpty(temp)) yield return temp;
-    }
-
-    /// <summary>문자열 그대로의 꼴과(있으면) 핸들로 푼 최종 경로 둘 다 넣는다.</summary>
-    private static void AddBothForms(List<string> list, string path)
-    {
-        if (!PathSyntax.TryNormalize(path, out var n, out _)) return;
-        list.Add(n);
-        using var h = Win32.OpenNoFollow(PathSyntax.ToExtended(n), Win32.FILE_READ_ATTRIBUTES,
-            Win32.FILE_SHARE_READ | Win32.FILE_SHARE_WRITE | Win32.FILE_SHARE_DELETE, out _);
-        if (!h.IsInvalid && Win32.FinalPath(h) is { } final && PathSyntax.TryNormalize(final, out var fn, out _))
-            list.Add(fn);
     }
 
     /// <summary>지금 쓸 수 있는 허용 루트(최종 경로). 디스크를 그때그때 다시 읽는다.</summary>
@@ -188,6 +187,7 @@ public sealed class PathGuard
         if (IsCloudRoot(normalized)) { rejection = PathRejection.CloudSyncFolder; return null; }
         if (IsExcluded(normalized)) { rejection = PathRejection.ExcludedArea; return null; }
         if (IsSystemArea(normalized)) { rejection = PathRejection.SystemArea; return null; }
+        if (_protectionUnresolved) { rejection = PathRejection.ProtectionUnresolved; return null; }
 
         // 입력 경로의 조상에 정션 · 링크가 있으면 거부(그 너머는 다른 드라이브 · 사용자 자료일 수 있다)
         rejection = AncestorCheck(normalized);
@@ -325,6 +325,7 @@ public sealed class PathGuard
             {
                 rejection = DirectoryCaseRejection(Win32.DirectoryCaseFlags(h));
                 if (rejection != PathRejection.None) return null;
+                if (HoldsProtected(final)) { rejection = PathRejection.HoldsProtected; return null; }
             }
 
             keep = true;
@@ -386,6 +387,10 @@ public sealed class PathGuard
     }
 
     private bool IsCloudRoot(string normalized) => _cloudRoots.Any(e => PathSyntax.IsSameOrUnder(normalized, e));
+
+    /// <summary>이 폴더 안에 보호 폴더 · 동기화 루트가 (지금 실제로) 있는지. 없는지 확실하지 않으면 있는 것으로 본다.</summary>
+    private bool HoldsProtected(string final) => _protected.Concat(_cloudRoots).Any(p => PathSyntax.IsStrictlyUnder(p, final)
+        && (Win32.TryGetEntryInfo(PathSyntax.ToExtended(p), out _, out _, out var err) || MapError(err) != PathRejection.NotFound));
 
     private bool IsExcluded(string normalized) => _excluded.Any(e => PathSyntax.IsSameOrUnder(normalized, e));
 
