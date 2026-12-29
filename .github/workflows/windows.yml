@@ -80,6 +80,9 @@ jobs:
           $d = (Get-Item out/elevate/sweeply-elevate.exe).VersionInfo.FileDescription
           if ($d -ne 'Sweeply 관리자 도우미') { Write-Error "도우미 파일 설명이 안내와 다름: $d"; exit 1 }
 
+      # [코드 서명 자리 1] 도우미 서명은 여기(앱 게시 전)다. 앱에 도우미의 SHA-256이 들어가고 서명하면 해시가 바뀐다.
+      # 지금은 서명하지 않는다. 초안: .github/signpath/signing-steps.draft.yml
+
       - name: sweeply-elevate 올리기(NativeAOT)
         uses: actions/upload-artifact@v4
         with:
@@ -290,6 +293,8 @@ jobs:
           if (Compare-Object $want ($built.Name | Sort-Object)) { Write-Error "산출물과 install.ps1의 파일 구성이 다름: $want"; exit 1 }
           $versions = @($built | ForEach-Object { ($_.VersionInfo.ProductVersion -split '\+', 2)[0] } | Select-Object -Unique)
           if ($versions.Count -ne 1 -or $versions[0] -notmatch '^\d+(\.\d+){1,3}([-.][0-9A-Za-z.-]+)?$') { Write-Error "표시 버전이 서로 다르거나 꼴이 맞지 않음: $versions"; exit 1 }
+          $products = @($built | ForEach-Object { $_.VersionInfo.ProductName } | Select-Object -Unique)
+          if ($products.Count -ne 1 -or $products[0] -cne 'Sweeply') { Write-Error "제품 이름이 셋 모두 Sweeply가 아님: $($products -join ', ')"; exit 1 }
           Write-Host "제품 파일 3개 · 표시 버전 $versions"
 
       - name: sweeply-mcp 올리기(NativeAOT)
@@ -298,6 +303,9 @@ jobs:
           name: sweeply-mcp-win-x64
           path: sweeply-windows/out/mcp-aot/sweeply-mcp.exe
           if-no-files-found: error
+
+      # [코드 서명 자리 2] Sweeply.exe · sweeply-mcp.exe 서명은 여기(ZIP · .sha256을 만들기 전)다.
+      # 지금은 서명하지 않는다. 초안: .github/signpath/signing-steps.draft.yml
 
       - name: 배포 ZIP 묶기(짝을 확인한 세 파일)
         run: |

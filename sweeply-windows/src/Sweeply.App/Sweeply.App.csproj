@@ -9,7 +9,6 @@
     <UseWPF>true</UseWPF>
     <RootNamespace>Sweeply.App</RootNamespace>
     <AssemblyName>Sweeply</AssemblyName>
-    <Product>Sweeply</Product>
     <Description>Sweeply — 디스크 정리 앱(Windows)</Description>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- 앱 아이콘(exe · 작업 표시줄 · 시작 메뉴 바로가기 · 설치된 앱 목록). 원본과 생성 스크립트: assets/icon -->

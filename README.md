@@ -69,6 +69,10 @@ curl -fsSL https://raw.githubusercontent.com/chonghg22/sweeply/main/install.sh |
 
 `/Applications`와 `~/Applications`의 Sweeply(번들 ID `io.github.chonghg22.sweeply`인 것만)를 지운다. `~/.local/bin/sweeply-mcp` 링크는 그 Sweeply를 가리킬 때만 지운다. 예전 이름의 흔적도 치운다: 옛 앱 `쓱싹.app`(번들 ID `io.github.sseuksak`인 것만)과, 옛 앱이나 Sweeply를 가리키는 `~/.local/bin/sseuksak-mcp` 링크. AI 앱 설정의 항목은 건드리지 않으므로 먼저 앱의 AI 연결에서 연결 해제해 둔다. Finder에서 앱을 휴지통으로 옮겨도 된다. 설정 파일 `~/Library/Preferences/io.github.chonghg22.sweeply.plist`(예전 것은 `io.github.sseuksak.plist`)가 남을 수 있다.
 
+## Code signing policy
+
+**아직 코드 서명이 없다.** 지금까지 배포한 파일은 서명되지 않았다. Windows 파일 서명을 위해 SignPath Foundation의 오픈 소스 프로그램 신청을 준비 중이다. 서명 · 역할 · 개인정보 정책: [Code signing policy](docs/code-signing-policy.md).
+
 ## 기능
 
 ### 스마트 스캔(첫 화면)
@@ -328,3 +332,4 @@ Sweeply is a small native macOS cleaner with a Korean UI: it finds and removes c
 - Optional update notice, **off by default**: turn on Sweeply › Settings… (⌘,) › 새 버전 확인 (or `defaults write io.github.chonghg22.sweeply checkForUpdates -bool true`). When on, the app sends one anonymous `GET https://api.github.com/repos/chonghg22/sweeply/releases/latest` at launch, at most once a day (headers `Accept` and `User-Agent: Sweeply` only; no app version, device or user data, no cookies), and shows a "새 버전 X.Y.Z" banner with a button that opens the release page if a newer version exists. It never downloads or installs anything; failures are ignored silently. As with any web request, GitHub sees your IP address.
 - Build from source with just the Command Line Tools: `scripts/build-app.sh`, tests with `swift test`.
 - License: MIT.
+- [Code signing policy](docs/code-signing-policy.md): releases are not signed yet; an application to the SignPath Foundation open source program is being prepared.

@@ -10,7 +10,6 @@
     <PublishAot>true</PublishAot>
     <IsAotCompatible>true</IsAotCompatible>
     <ApplicationIcon>..\..\assets\icon\Sweeply.ico</ApplicationIcon>
-    <Product>Sweeply 관리자 도우미</Product>
     <!-- exe의 파일 설명(FileDescription). 앱의 UAC 안내(UacGuide)가 말하는 이름과 같아야 한다 -->
     <AssemblyTitle>Sweeply 관리자 도우미</AssemblyTitle>
   </PropertyGroup>
