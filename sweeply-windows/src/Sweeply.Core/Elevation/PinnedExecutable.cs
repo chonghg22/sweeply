@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
+using System.Security.Cryptography;
 using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
 
@@ -34,14 +35,24 @@ public sealed partial class PinnedExecutable : IDisposable
         Directory = Path.GetDirectoryName(finalPath)!;
     }
 
+    /// <summary>고정한 exe의 SHA-256. 경로를 다시 열지 않고 <b>고정한 그 핸들</b>에서 읽으므로, 쥐고 있는 동안 실행되는 내용과 같다.</summary>
+    internal byte[] Sha256()
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = new byte[128 * 1024];
+        long offset = 0;
+        for (int n; (n = RandomAccess.Read(_handles[^1], buffer, offset)) > 0; offset += n) hash.AppendData(buffer, 0, n);
+        return hash.GetHashAndReset();
+    }
+
     public void Dispose()
     {
         foreach (var h in _handles) h.Dispose();
         _handles.Clear();
     }
 
-    /// <summary>exe를 고정한다. <paramref name="checkAcl"/>를 끄는 것은 시험(사용자 소유 임시 폴더)에서만.</summary>
-    public static (PinnedExecutable? Pin, string? Error) Open(string path, bool checkAcl = true, bool folder = false)
+    /// <summary>exe를 고정한다. <paramref name="checkAcl"/>를 끄는 것은 시험(사용자 소유 임시 폴더)과 해시로 확인하는 도우미에서만. <paramref name="what"/>은 오류 문구의 대상 이름.</summary>
+    public static (PinnedExecutable? Pin, string? Error) Open(string path, bool checkAcl = true, bool folder = false, string what = "제거 프로그램")
     {
         if (!Path.IsPathFullyQualified(path) || !PathSyntax.TryNormalize(path, out var normalized, out _))
             return (null, "실행 파일 경로가 올바르지 않음");
@@ -65,8 +76,8 @@ public sealed partial class PinnedExecutable : IDisposable
                     int err = Marshal.GetLastPInvokeError();
                     h.Dispose();
                     return (null, err == 32 /* SHARING_VIOLATION */
-                        ? $"{(isFile ? "제거 프로그램" : "경로의 폴더")}을(를) 다른 프로그램이 바꾸려고 열어 두고 있어 실행하지 않음"
-                        : $"{(isFile ? "제거 프로그램" : "경로의 폴더")}을(를) 열 수 없음({new Win32Exception(err).Message})");
+                        ? $"{(isFile ? what : "경로의 폴더")}을(를) 다른 프로그램이 바꾸려고 열어 두고 있어 실행하지 않음"
+                        : $"{(isFile ? what : "경로의 폴더")}을(를) 열 수 없음({new Win32Exception(err).Message})");
                 }
                 handles.Add(h);
                 if (!GetFileInformationByHandle(h, out var info)) return (null, "파일 정보를 읽을 수 없음");
@@ -85,7 +96,7 @@ public sealed partial class PinnedExecutable : IDisposable
                 if (checkAcl)
                 {
                     var role = isFile ? AclRole.Executable : i == parts.Length - (folder ? 1 : 2) ? AclRole.ParentFolder : AclRole.Ancestor;
-                    if (CheckAcl(h, role, isFile ? "제거 프로그램 파일" : $"상위 폴더({final})") is { } bad) return (null, bad);
+                    if (CheckAcl(h, role, isFile ? what + " 파일" : $"상위 폴더({final})") is { } bad) return (null, bad);
                 }
                 previousFinal = final;
             }

@@ -307,6 +307,20 @@ public sealed class UninstallViewModel : INotifyPropertyChanged
     public bool Broken { get; private set; }
     /// <summary>관리자 제거: 도우미가 제거 프로그램을 띄운 뒤 알려 준 것(UAC 승인 전에는 null)</summary>
     public AdminUninstallStarted? AdminStarted { get; private set; }
+    /// <summary>제거 프로그램을 띄우기 전에 멈췄다(도우미 거부 · 실행 실패). 끝난 것처럼 말하지 않으려고 구분한다.</summary>
+    public bool NeverStarted { get; private set; }
+    public string RunHeader => NeverStarted ? "제거를 시작하지 못했어요" : "제거 프로그램이 끝났어요";
+    public string RunCommandLabel => NeverStarted ? "실행하려던 명령" : "실행한 명령";
+    public string RunExplanation
+    {
+        get
+        {
+            string why = (RunResult?.Message ?? "").Trim();
+            if (why.Length > 0 && !".!?".Contains(why[^1])) why += ".";
+            return (why + (NeverStarted ? " 남은 흔적은 앱이 사라진 뒤에만 찾아요."
+                : " 제거가 끝났다면 ‘다시 확인’을 누르세요. 남은 흔적은 앱이 사라진 뒤에만 찾아요.")).Trim();
+        }
+    }
     public bool IsAdminRun => TargetPlan?.RequiresAdmin == true;
     public bool HasWindow => _process is not null || AdminStarted is { Quiet: false };
 
@@ -319,16 +333,21 @@ public sealed class UninstallViewModel : INotifyPropertyChanged
         Broken = false;
         RunResult = null;
         AdminStarted = null;
+        NeverStarted = false;
         Notice = null;
         Stage = UninstallStage.Running;
         RunStartedAt = DateTime.Now;
         _stopWaiting = new CancellationTokenSource();
         Notify();
+        bool launched = false;
         var result = plan.RequiresAdmin
-            ? await _engine.RunAdminAsync(plan, s => { AdminStarted = s; RunStartedAt = DateTime.Now; Notify(); }, _stopWaiting.Token)
-            : await _engine.RunAsync(plan, p => _process = p, _stopWaiting.Token);
+            ? await _engine.RunAdminAsync(plan, s => { launched = true; AdminStarted = s; RunStartedAt = DateTime.Now; Notify(); }, _stopWaiting.Token)
+            : await _engine.RunAsync(plan, p => { launched = true; _process = p; }, _stopWaiting.Token);
         _process = null;
         RunResult = result;
+        // 스토어 앱은 Windows가 제거하므로 '띄웠다'는 신호가 없다 — 실패해도 시작 전이라고 단정하지 않는다
+        NeverStarted = !launched && plan.Kind != UninstallKind.msixPackage
+            && result.Status is UninstallStatus.Failed or UninstallStatus.RequiresAdministrator;
         if (result.Status == UninstallStatus.Declined)
         {
             // UAC에서 '아니요': 아무것도 바뀌지 않았다고 알리고 목록으로

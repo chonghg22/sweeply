@@ -284,7 +284,7 @@ public sealed class AppsUninstallPage : UserControl
         var plan = Model.TargetPlan!;
         var page = new StackPanel().PageMargin();
         var r = Model.RunResult;
-        page.Children.Add(Header("앱 제거", r is null ? $"{AppNames.CleanName(app.Name)} 제거 중 · 다른 화면으로 가도 계속 기다려요" : $"{AppNames.CleanName(app.Name)} · 제거 프로그램이 끝났어요"));
+        page.Children.Add(Header("앱 제거", r is null ? $"{AppNames.CleanName(app.Name)} 제거 중 · 다른 화면으로 가도 계속 기다려요" : $"{AppNames.CleanName(app.Name)} · {Model.RunHeader}"));
         page.Children.Add(Stepper(Model, 0));
         if (plan.RequiresAdmin && r is null) return AdminProgress(page, app);
         page.Children.Add(Card(AppBadge(app, $"{app.Publisher} · {KindText(app)}{(app.EstimatedSize is { } s ? " · 약 " + Bytes(s) : "")}"), new Thickness(20, 16, 20, 16)));
@@ -321,8 +321,8 @@ public sealed class AppsUninstallPage : UserControl
                 UninstallStatus.Failed => ("제거하지 못했어요", "critical"),
                 _ => ("앱이 아직 설치돼 있어요", "caution"),
             };
-            page.Children.Add(InfoBar(title, (r.Message ?? "") + " 제거가 끝났다면 ‘다시 확인’을 누르세요. 남은 흔적은 앱이 사라진 뒤에만 찾아요.", kind).M(0, 4, 0, 4));
-            page.Children.Add(Card(V(T("실행한 명령", "Secondary"), Code(plan.DisplayCommand)), new Thickness(20, 14, 20, 14)));
+            page.Children.Add(InfoBar(title, Model.RunExplanation, kind).M(0, 4, 0, 4));
+            page.Children.Add(Card(V(T(Model.RunCommandLabel, "Secondary"), Code(plan.DisplayCommand)), new Thickness(20, 14, 20, 14)));
             page.Children.Add(H(Btn("다시 확인", "", accent: true, click: () => _ = Model.CheckAgainAsync()),
                 Btn("앱 목록으로", "", click: () => _ = Model.BackToListAsync()).M(8, 0, 0, 0)).M(0, 12, 0, 0));
         }
