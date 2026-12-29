@@ -39,6 +39,7 @@ public partial class UiSmokeTests
     {
         await HeldEnterNeverApprovesTheUninstallPage();
         await PageBehindTheUninstallDialogIsBlocked();
+        await CancellingReturnsFocusToTheButtonThatAsked();
         await DefaultButtonIsCancel();
     }
 
@@ -122,6 +123,26 @@ public partial class UiSmokeTests
         vm.AskClean();
         await vm.ConfirmCleanAsync();
         Assert.True(Directory.Exists(child.Location));
+        w.Close();
+    }
+
+    private static async Task CancellingReturnsFocusToTheButtonThatAsked()
+    {
+        var (app, vm, w) = await OpenLeftovers();
+        using var _ = app;
+        w.Activate();
+        var go = Named(w, "정리하기");
+        go.Focus();
+        // 다른 창이 앞에 있어 키보드 초점을 받지 못하는 환경에서는 볼 수 없다
+        if (Keyboard.FocusedElement == go)
+        {
+            Press(go, Key.Enter, repeat: false);
+            await Settle(w);
+            Assert.Equal("취소", ((Button)Keyboard.FocusedElement).Content);
+            vm.CloseDialog();
+            await Settle(w);
+            Assert.Same(Named(w, "정리하기"), Keyboard.FocusedElement);
+        }
         w.Close();
     }
 

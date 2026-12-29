@@ -29,6 +29,7 @@ public enum PathRejection
     Unverifiable,
     CaseSensitiveDirectory,
     HoldsProtected,
+    ProtectionUnresolved,
 }
 
 public static class PathRejectionText
@@ -60,6 +61,7 @@ public static class PathRejectionText
         PathRejection.IdentityMismatch => "검사한 항목과 실제 항목이 다름",
         PathRejection.CaseSensitiveDirectory => "대소문자를 구분하는 폴더의 경로는 이번 버전에서 지원하지 않음",
         PathRejection.HoldsProtected => "안에 보호된 폴더나 동기화 폴더가 있어 통째로 정리하지 않음",
+        PathRejection.ProtectionUnresolved => "보호해야 할 폴더(동기화 폴더 · 알려진 폴더)의 실제 위치를 확인하지 못해 정리하지 않음",
         PathRejection.Unverifiable => "확인할 수 없음",
         _ => r.ToString(),
     };

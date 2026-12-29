@@ -56,6 +56,13 @@ public sealed class JunkScanner
         return rules;
     }
 
+    /// <summary><paramref name="root"/>가 보호할 폴더와 같거나 그 위인지(실제 위치로도 본다). 확인하지 못하면 그렇다고 본다.</summary>
+    internal static bool HoldsAny(string root, IEnumerable<string> folders)
+    {
+        var roots = RegisteredPath.Of(root).Forms;
+        return folders.Select(RegisteredPath.Of).Any(p => p.Unresolved || RegisteredPath.AnySameOrUnder(p.Forms, roots));
+    }
+
     /// <summary>
     /// %TEMP%를 정크 루트로 써도 되는지: 드라이브 루트가 아니고, 다른 보호 폴더(프로필 · AppData · 알려진 폴더 · OneDrive)와
     /// 같거나 그 위가 아니어야 한다(TEMP가 프로필 등으로 잘못 설정된 경우 막는다).
@@ -63,9 +70,7 @@ public sealed class JunkScanner
     internal bool TempIsSafeRoot()
     {
         if (!PathSyntax.TryNormalize(Locations.Temp, out var temp, out _) || temp.Length <= 3) return false;
-        foreach (var p in Locations.ProtectedFoldersExceptTemp())
-            if (PathSyntax.TryNormalize(p, out var n, out _) && PathSyntax.IsSameOrUnder(n, temp)) return false;
-        return true;
+        return !HoldsAny(temp, Locations.ProtectedFoldersExceptTemp());
     }
 
     internal List<Definition> Definitions(List<SkippedRoot> skipped)

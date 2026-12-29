@@ -117,7 +117,7 @@ public sealed partial class Cleaner
     {
         if (root.Length <= 3) return true;
         var list = isTemp ? _locations.ProtectedFoldersExceptTemp() : _locations.ProtectedFolders();
-        return list.Any(p => PathSyntax.TryNormalize(p, out var n, out _) && PathSyntax.IsSameOrUnder(n, root));
+        return JunkScanner.HoldsAny(root, list);
     }
 
     /// <summary>목표가 그 루트의 바로 아래 항목이고, 분류 규칙(썸네일 이름 · Temp 7일)을 지금도 만족하는지. 아니면 이유.</summary>

@@ -65,8 +65,11 @@ internal sealed class LeftoversView : UserControl
         if (scan.Items.Count == 0)
             list.Children.Add(InfoBar("남은 흔적이 없어요.", "제거 프로그램이 깔끔하게 지웠어요. ‘건너뛰기’를 누르면 앱 목록으로 돌아가요.", "success").M(0, 12, 0, 0));
 
-        Group(vm, list, "이 사용자 · 정확히 일치", "기본으로 골랐어요 · 이 앱만 쓰는 곳 · 바로 정리해요",
-            scan.Items.Where(i => !i.RequiresAdmin && i.Confidence == LeftoverConfidence.exact), "exact");
+        // 경고가 있는 것뿐이면(앱이 아직 실행될 수 있음 등) 아무것도 기본으로 고르지 않았다
+        var exact = scan.Items.Where(i => !i.RequiresAdmin && i.Confidence == LeftoverConfidence.exact).ToList();
+        bool anyDefault = exact.Any(i => scan.DefaultSelection.Contains(i.Id));
+        Group(vm, list, "이 사용자 · 정확히 일치", anyDefault ? "기본으로 골랐어요 · 이 앱만 쓰는 곳 · 바로 정리해요"
+            : "기본으로 고르지 않았어요 · 항목의 경고를 보고 직접 고르세요", exact, anyDefault ? "exact" : "warned");
         var adminItems = scan.Items.Where(i => i.RequiresAdmin).ToList();
         if (adminItems.Count > 0)
         {

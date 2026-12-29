@@ -398,6 +398,9 @@ public class AdminUninstallFlowTests
         // 앱 목록 등록(Uninstall 키)과 설치 폴더도 흔적으로 보인다
         Assert.Contains(vm.Scan.Items, i => i.IsRegistry && i.Display.EndsWith(FakeApp.ProductCode));
         Assert.Contains(vm.Scan.Items, i => i.Location.Equals(app.InstallDir, StringComparison.OrdinalIgnoreCase));
+        // 실행 파일이 남아 있어 아무것도 미리 고르지 않는다. 경고를 보고 직접 고른 것만 정리한다
+        Assert.Empty(vm.SelectedItems);
+        foreach (var i in vm.Scan.Items.Where(i => !i.RequiresAdmin && i.Confidence == LeftoverConfidence.exact)) vm.Toggle(i.Id, true);
         vm.AskClean();
         await vm.ConfirmCleanAsync();
         Assert.Equal(UninstallStage.Done, vm.Stage);
@@ -420,7 +423,8 @@ public class AdminUninstallFlowTests
         // 정말 없어지면 받아 준다
         using (var k = Registry.CurrentUser.OpenSubKey(app.UninstallKey, writable: true)!)
             k.SetValue("UninstallString", $"\"{Path.Combine(app.Base, "gone", "u.exe")}\"");
-        var ok = svc.Handle(req, "s");
+        scan = new LeftoverScanner(app.Env).Scan(notes, new LeftoverScanner.Options { BrokenApp = true });
+        var ok = svc.Handle(req with { Seen = SeenItem.From(scan, [adminId]) }, "s");
         Assert.True(ok.Accepted, ok.Error);
         Assert.True(ok.Outcomes.Single().Done, ok.Outcomes.Single().Reason);
     }

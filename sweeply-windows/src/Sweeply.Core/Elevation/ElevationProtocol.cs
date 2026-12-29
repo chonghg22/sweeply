@@ -45,11 +45,11 @@ public sealed record ElevationRequest
 }
 
 /// <summary>확인할 때 화면에 보인 항목의 판정(위치는 없음 — 항목 ID만)</summary>
-public sealed record SeenItem(string Id, LeftoverKind Kind, LeftoverConfidence Confidence, string? Warning)
+public sealed record SeenItem(string Id, LeftoverKind Kind, LeftoverConfidence Confidence, string? Warning, string? Contents = null)
 {
     /// <summary>확인할 때의 스캔 결과에서 고른 항목들의 판정</summary>
     public static List<SeenItem> From(LeftoverScanResult result, IEnumerable<string> ids) =>
-        ids.Select(result.Item).OfType<LeftoverItem>().Select(i => new SeenItem(i.Id, i.Kind, i.Confidence, i.Warning)).ToList();
+        ids.Select(result.Item).OfType<LeftoverItem>().Select(i => new SeenItem(i.Id, i.Kind, i.Confidence, i.Warning, i.Contents)).ToList();
 }
 
 public sealed record ElevationReply

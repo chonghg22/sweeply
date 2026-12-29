@@ -31,7 +31,11 @@ public sealed class LargeFileScanner
             throw new ArgumentException($"살펴볼 폴더가 올바르지 않음: {rej.Describe()}", nameof(Root));
         if (!PathSyntax.IsSameOrUnder(root, Locations.Profile))
             throw new ArgumentException("살펴볼 폴더는 프로필 안이어야 합니다.", nameof(Root));
-        if (Locations.CloudRoots.Any(o => PathSyntax.IsSameOrUnder(root, o)))
+        // 동기화 폴더는 등록된 꼴 · 실제 위치를 모두 본다. 걷는 경로도 실제 위치로 바꿔 견준다
+        var cloudRoots = Locations.CloudRoots.SelectMany(o => RegisteredPath.Of(o).Forms).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var rootForms = RegisteredPath.Of(root).Forms;
+        bool InCloud(string path) => RegisteredPath.AnySameOrUnder(rootForms.Select(f => f.TrimEnd('\\') + path[root.TrimEnd('\\').Length..]), cloudRoots);
+        if (InCloud(root))
             throw new ArgumentException("클라우드 동기화 폴더(OneDrive · Dropbox …)는 살펴보지 않습니다.", nameof(Root));
         var probe = new PathGuard([], [], Locations.CloudRoots);
         if (!probe.IsUsableRoot(root))
@@ -42,7 +46,7 @@ public sealed class LargeFileScanner
         {
             if ((e.Attributes & (Win32.FILE_ATTRIBUTE_HIDDEN | Win32.FILE_ATTRIBUTE_SYSTEM)) != 0) return false;
             if (string.Equals(e.FullPath, appData, StringComparison.OrdinalIgnoreCase)) return false;
-            if (Locations.CloudRoots.Any(o => PathSyntax.IsSameOrUnder(e.FullPath, o)))
+            if (InCloud(e.FullPath))
             {
                 skipped.Add(new(Locations.Display(e.FullPath), "클라우드 동기화 폴더(OneDrive · Dropbox …)는 건너뜀"));
                 return false;
@@ -55,7 +59,7 @@ public sealed class LargeFileScanner
         {
             if (e.IsReparsePoint)
             {
-                bool cloudDir = Locations.CloudRoots.Any(o => PathSyntax.IsSameOrUnder(e.FullPath, o));
+                bool cloudDir = InCloud(e.FullPath);
                 skipped.Add(new(Locations.Display(e.FullPath), cloudDir ? "클라우드 동기화 폴더(OneDrive · Dropbox …)는 건너뜀" : "정션 · 링크라 들어가지 않음"));
                 continue;
             }

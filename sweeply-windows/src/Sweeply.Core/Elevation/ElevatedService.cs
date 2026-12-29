@@ -83,7 +83,10 @@ public sealed partial class ElevatedService
         var confirmed = fresh with
         {
             Items = fresh.Items.Where(i => seen.ContainsKey(i.Id))
-                .Select(i => i with { Kind = seen[i.Id].Kind, Confidence = seen[i.Id].Confidence, Warning = seen[i.Id].Warning }).ToList(),
+                .Select(i => i with
+                {
+                    Kind = seen[i.Id].Kind, Confidence = seen[i.Id].Confidence, Warning = seen[i.Id].Warning, Contents = seen[i.Id].Contents,
+                }).ToList(),
         };
         var report = cleaner.CleanLeftovers(ids, confirmed, admin: true);
         return new ElevationReply

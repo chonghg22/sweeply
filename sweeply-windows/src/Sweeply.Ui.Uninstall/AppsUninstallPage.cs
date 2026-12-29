@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -24,7 +25,8 @@ public sealed class AppsUninstallPage : UserControl
     private UninstallStage? _shown;
     private UninstallViewModel.Dialog _shownDialog;
     private object? _shownSubject;
-    private IInputElement? _focusBehind;
+    /// <summary>확인 창을 띄운 단추 · 체크 상자(종류와 자동화 이름). 뒤 화면은 다시 그려지므로 개체가 아니라 이것으로 되찾는다.</summary>
+    private (Type Type, string Name)? _focusBehind;
     private DateTime _dialogOpenedAt;
     private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(1) };
 
@@ -59,6 +61,9 @@ public sealed class AppsUninstallPage : UserControl
     private void Render(bool force)
     {
         var stage = Model.Stage;
+        // 아래에서 화면을 다시 그리면 초점이 창으로 빠지므로 그 전에 적어 둔다
+        if (_shownDialog == UninstallViewModel.Dialog.None && Model.OpenDialog != UninstallViewModel.Dialog.None)
+            _focusBehind = Keyboard.FocusedElement is Control c && _body.IsAncestorOf(c) ? (c.GetType(), NameOf(c)) : null;
         if (stage == UninstallStage.List)
         {
             if (_shown != UninstallStage.List || _list is null) { _list = new AppListView(Model); _body.Content = _list; }
@@ -91,7 +96,6 @@ public sealed class AppsUninstallPage : UserControl
         };
         // 같은 것을 묻는 창은 다시 만들지 않는다(뒤에서 목록이 바뀔 때마다 초점이 튀지 않게)
         if (Model.OpenDialog == _shownDialog && ReferenceEquals(subject, _shownSubject)) return;
-        if (_shownDialog == UninstallViewModel.Dialog.None) _focusBehind = Keyboard.FocusedElement;
         _shownDialog = Model.OpenDialog;
         _shownSubject = subject;
         _dialogOpenedAt = DateTime.UtcNow;
@@ -106,23 +110,30 @@ public sealed class AppsUninstallPage : UserControl
         _dialogLayer.Visibility = dialog is null ? Visibility.Collapsed : Visibility.Visible;
         // 덮기만 하면 키보드 · UI 자동화는 뒤 화면에 닿는다 — 본 창의 확인 창처럼 뒤를 막는다
         _body.IsEnabled = dialog is null;
-        if (dialog is null) { _focusBehind?.Focus(); _focusBehind = null; }
+        if (dialog is null && _focusBehind is { } behind)
+        {
+            _focusBehind = null;
+            _body.UpdateLayout(); // 새로 그린 화면의 단추가 만들어진 뒤에 찾는다
+            Descendants<Control>(_body).FirstOrDefault(c => c.GetType() == behind.Type && c.IsEnabled && c.Focusable && NameOf(c) == behind.Name)?.Focus();
+        }
         if (dialog is FrameworkElement fe) fe.Loaded += (_, _) => FocusDefault(fe);
     }
 
     private static void FocusDefault(FrameworkElement dialog)
     {
         // 기본 단추(취소)에 초점. 정리 · 제거는 그 단추를 직접 눌러야 한다
-        foreach (var b in FindButtons(dialog)) if (b.IsDefault) { b.Focus(); Keyboard.Focus(b); return; }
+        foreach (var b in Descendants<Button>(dialog)) if (b.IsDefault) { b.Focus(); Keyboard.Focus(b); return; }
     }
 
-    private static IEnumerable<Button> FindButtons(DependencyObject d)
+    private static string NameOf(Control c) => UIElementAutomationPeer.CreatePeerForElement(c)?.GetName() ?? "";
+
+    private static IEnumerable<TElement> Descendants<TElement>(DependencyObject d) where TElement : DependencyObject
     {
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++)
         {
             var c = VisualTreeHelper.GetChild(d, i);
-            if (c is Button b) yield return b;
-            foreach (var x in FindButtons(c)) yield return x;
+            if (c is TElement e) yield return e;
+            foreach (var x in Descendants<TElement>(c)) yield return x;
         }
     }
 

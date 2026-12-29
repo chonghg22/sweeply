@@ -24,13 +24,24 @@ public sealed partial class LeftoverScanner
 {
     private readonly LeftoverEnvironment _env;
     private readonly Func<AppInventoryResult> _inventory;
+    /// <summary>루트마다 비교할 꼴(등록된 꼴 · 최종 경로)</summary>
+    private readonly Dictionary<string, IReadOnlyList<string>> _rootForms = new(StringComparer.OrdinalIgnoreCase);
 
     /// <param name="inventory">지금 설치된 앱 목록(다른 앱과 겹치는지 볼 때). 없으면 이 환경의 레지스트리 뿌리에서 새로 읽는다.</param>
     public LeftoverScanner(LeftoverEnvironment env, Func<AppInventoryResult>? inventory = null)
     {
         _env = env;
         _inventory = inventory ?? (() => AppInventory.Scan(env.Registry, includeMsix: env.Registry.IsReal));
+        foreach (var r in env.Roots) _rootForms[r.Path] = RegisteredPath.Of(r.Path).Forms;
     }
+
+    /// <summary>
+    /// 찾은 항목의 위치를 비교할 꼴로. 항목은 루트를 열거해 얻은 실제 이름이고 정션을 거치지 않으므로, 루트 부분만 최종 경로로 바꾸면 된다.
+    /// </summary>
+    private IReadOnlyList<string> FormsOfItem(string location) => _env.RootOf(location) is { } r
+        ? _rootForms[r.Path].Select(f => f.TrimEnd('\\') + location[r.Path.TrimEnd('\\').Length..]).ToList() : [location];
+
+    private bool IsRootFolder(string path) => path.Length <= 3 || _rootForms.Values.Any(f => f.Contains(path, StringComparer.OrdinalIgnoreCase));
 
     public sealed record Options
     {
@@ -71,7 +82,7 @@ public sealed partial class LeftoverScanner
         // 서비스 · 드라이버 판정은 찾은 범위(사용자만 · 관리자만)와 상관없이 같아야 한다 — 정리 직전 재확인도 같은 결론을 내게
         var folderSource = options is { IncludeUser: true, IncludeAdmin: true } || ctx.NameKeys.Count == 0 ? items
             : Scan(app, options with { IncludeUser = true, IncludeAdmin = true, Measure = false }).Items;
-        var services = ServicesOf(folderSource, ctx.InstallLocation ?? ValidInstallHint(app));
+        var services = ServicesOf(folderSource, app);
         if (services.Count > 0)
         {
             string why = $"이 앱의 서비스 · 드라이버({string.Join(", ", services.Take(2))}{(services.Count > 2 ? " …" : "")})가 아직 등록돼 있어 폴더는 정리하지 않아요";
@@ -81,11 +92,16 @@ public sealed partial class LeftoverScanner
         // 다른 앱을 '제거됨'처럼 보이게 해도, 그 앱의 설치 폴더 · 제거 프로그램 폴더 · 이름 키에는 닿지 못한다.
         var live = LiveOtherInstalls(app, inventory);
         if (live.Count > 0) items = items.Select(i => BlockIfLive(i, live)).ToList();
+        // 설치 위치를 확인하지 못한 다른 앱이 있으면 어느 폴더 안에 있는지 알 수 없다 — 폴더는 기본으로 고르지 않는다
+        if (live.FirstOrDefault(l => l.Unresolved) is { } lost)
+            items = items.Select(i => i.Kind == LeftoverKind.folder ? Warn(i, $"설치 위치를 확인하지 못한 앱({lost.Display})이 안에 있을 수 있어요") : i).ToList();
         // 막힌 항목을 품은 상위 항목(게시자 공용 폴더 · 키)도 막는다 — 상위를 지우면 막힌 하위까지 함께 지워지므로
         items = BlockParentsOfBlocked(items);
         // 다른 설치된 앱의 폴더 · 키는 "건너뜀"에만 적히고 항목으로 남지 않으므로, 그것을 품은 상위는 따로 막는다
         items = items.Select(ctx.BlockIfHoldsOtherApp).ToList();
-        if (broken) items = items.Select(WarnIfRunnable).ToList();
+        // 앱이 아직 실행될 수 있으면 설정 · 등록만 지워도 앱이 망가진다 — 아무것도 기본으로 고르지 않는다
+        if (broken && MayStillRun(app, folderSource)) items = items.Select(i => Warn(i, StillRuns)).ToList();
+        items = items.Select(i => i.Confidence == LeftoverConfidence.shared && i.Blocked is null ? i with { Contents = ContentsOf(i) } : i).ToList();
         return new LeftoverScanResult
         {
             App = app,
@@ -100,7 +116,9 @@ public sealed partial class LeftoverScanner
     }
 
     /// <summary>살아 있는 다른 설치 하나: 이름 키 · 설치 폴더 · 제거 프로그램 폴더(레지스트리에서 다시 읽은 사실)</summary>
-    internal sealed record LiveInstall(string Display, IReadOnlyList<string> NameKeys, IReadOnlyList<string> Folders);
+    /// <param name="Folders">설치 폴더 · 제거 프로그램 폴더의 모든 꼴(<see cref="RegisteredPath"/>)</param>
+    /// <param name="Unresolved">등록된 위치가 있지만 어디인지 확인하지 못함</param>
+    internal sealed record LiveInstall(string Display, IReadOnlyList<string> NameKeys, IReadOnlyList<string> Folders, bool Unresolved);
 
     /// <summary>
     /// 요청한 키(출처 + 키 이름)를 뺀 Uninstall 기록 가운데 지금 살아 있는 것(<see cref="IsAlive"/>). 요청 값은 믿지 않고 레지스트리 기록만 쓴다.
@@ -109,22 +127,27 @@ public sealed partial class LeftoverScanner
     {
         var list = new List<LiveInstall>();
         string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-        bool IsRoot(string p) => p.TrimEnd('\\').Length <= 3 || _env.Roots.Any(r => string.Equals(r.Path, p, StringComparison.OrdinalIgnoreCase))
-                                 || PathSyntax.IsSameOrUnder(p, windows);
+        bool IsRoot(string p) => IsRootFolder(p) || PathSyntax.IsSameOrUnder(p, windows);
         foreach (var r in inventory.UninstallRecords)
         {
             if (app.Source != AppSource.msix && r.Source == app.Source && string.Equals(r.KeyName, app.KeyName, StringComparison.OrdinalIgnoreCase)) continue;
             if (string.IsNullOrWhiteSpace(r.DisplayName) || !IsAlive(r)) continue;
             var folders = new List<string>();
-            if (r.InstallLocation is { } il && PathSyntax.TryNormalize(il.Trim().Trim('"'), out var n, out _) && !IsRoot(n)) folders.Add(n);
+            var install = RegisteredPath.Of(r.InstallLocation);
+            bool unresolved = install.Unresolved;
+            folders.AddRange(install.Forms.Where(f => !IsRoot(f)));
             if (r.UninstallString is { } cmd)
             {
                 // 따옴표 없는 공백 경로 · rundll32 대상까지 실제 파일 위치로(그냥 나누면 C:\Program 처럼 잘려 빠진다)
-                if (AppInventory.ResolveUninstallTarget(cmd) is (UninstallTargetState.Exists, { } target)
-                    && PathSyntax.TryNormalize(target, out var exe, out _) && Path.GetDirectoryName(exe) is { } dir && !IsRoot(dir))
-                    folders.Add(dir);
+                if (AppInventory.ResolveUninstallTarget(cmd) is (UninstallTargetState.Exists, { } target))
+                {
+                    var exe = RegisteredPath.Of(target);
+                    unresolved |= exe.Unresolved;
+                    folders.AddRange(exe.Forms.Select(f => Path.GetDirectoryName(f)).OfType<string>().Where(d => !IsRoot(d)));
+                }
             }
-            list.Add(new LiveInstall(r.DisplayName.Trim(), AppNames.NameKeys(r.DisplayName, r.Publisher), folders));
+            list.Add(new LiveInstall(r.DisplayName.Trim(), AppNames.NameKeys(r.DisplayName, r.Publisher),
+                folders.Distinct(StringComparer.OrdinalIgnoreCase).ToList(), unresolved));
         }
         return list;
     }
@@ -141,23 +164,78 @@ public sealed partial class LeftoverScanner
         }).ToList();
     }
 
-    /// <summary>고장 난 앱 정리: 제거 프로그램만 없고 실행 파일은 남아 있는 폴더는 앱 본체일 수 있어 기본으로 고르지 않는다.</summary>
-    private static LeftoverItem WarnIfRunnable(LeftoverItem i)
+    /// <summary>경고를 단다(기본으로 고르지 않게 된다). 이미 경고가 있거나 막힌 항목은 그대로 둔다.</summary>
+    private static LeftoverItem Warn(LeftoverItem i, string warning) => i.Warning is null && i.Blocked is null ? i with { Warning = warning } : i;
+
+    private const string StillRuns = "실행 파일이 남아 있어 앱이 아직 실행될 수 있어요";
+
+    /// <summary>
+    /// 고장 난 앱 정리: 제거 프로그램만 없고 실행 파일은 남아 있는지(설치 폴더와 이 앱의 폴더로 확실한 곳). 읽지 못하면 남아 있다고 본다.
+    /// <paramref name="everywhere"/>는 사용자 · 관리자 영역을 모두 찾은 결과 — 어느 한쪽만 찾아도(관리자 도우미) 같은 결론을 내게 한다.
+    /// </summary>
+    private static bool MayStillRun(AppIdentity app, IReadOnlyList<LeftoverItem> everywhere)
     {
-        if (i.Kind != LeftoverKind.folder || i.Warning is not null) return i;
-        bool unreadable = false;
-        bool runnable = FileWalker.Walk(i.Location, null, b => unreadable |= b)
-            .Any(e => !e.IsDirectory && e.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
-        return runnable || unreadable ? i with { Warning = "실행 파일이 남아 있어 앱이 아직 실행될 수 있어요" } : i;
+        if (everywhere.Any(i => i.Warning == StillRuns)) return true;
+        var install = RegisteredPath.Of(app.InstallLocation);
+        if (install.Unresolved) return true;
+        return everywhere.Where(i => i.Kind == LeftoverKind.folder && i.Confidence == LeftoverConfidence.exact).Select(i => i.Location)
+            .Concat(install.Forms.Where(f => f.Length > 3 && Directory.Exists(f))).Distinct(StringComparer.OrdinalIgnoreCase).Any(folder =>
+            {
+                bool unreadable = false;
+                return FileWalker.Walk(folder, null, b => unreadable |= b)
+                    .Any(e => !e.IsDirectory && e.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) || unreadable;
+            });
     }
 
-    private static LeftoverItem BlockIfLive(LeftoverItem i, List<LiveInstall> live)
+    /// <summary>
+    /// 함께 쓰는 폴더 · 키의 내용 표시: 두 단계 아래까지의 이름(키는 값 이름도)을 묶은 해시. 확인한 뒤 새 것이 들어왔는지 정리 직전에 견준다.
+    /// 다 읽지 못하면 <see cref="LeftoverItem.UnreadableContents"/>.
+    /// </summary>
+    private string ContentsOf(LeftoverItem item)
+    {
+        var names = new List<string>();
+        bool ok = item.IsRegistry ? KeyNames(item.Location, names) : FolderNames(item.Location, names);
+        if (!ok) return LeftoverItem.UnreadableContents;
+        names.Sort(StringComparer.OrdinalIgnoreCase);
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', names).ToUpperInvariant())))[..32];
+    }
+
+    private static bool FolderNames(string folder, List<string> names)
+    {
+        if (FileWalker.Children(folder) is not { } children) return false;
+        foreach (var c in children)
+        {
+            names.Add(c.Name);
+            if (!c.IsDirectory || c.IsReparsePoint) continue;
+            if (FileWalker.Children(c.FullPath) is not { } inner) return false;
+            names.AddRange(inner.Select(g => c.Name + "\\" + g.Name));
+        }
+        return true;
+    }
+
+    private bool KeyNames(string location, List<string> names)
+    {
+        if (ParseRegistry(_env.Registry, location) is not { } loc || _env.Registry.AccessPath(loc) is not { } access) return false;
+        using var h = RegistryNative.OpenNoFollow(access.Hive, access.SubKey, out _);
+        if (h is null || RegistryNative.SubKeyNames(h) is not { } subs || RegistryNative.Values(h) is not { } values) return false;
+        names.AddRange(values.Select(v => "=" + v.Name));
+        foreach (var s in subs)
+        {
+            names.Add(s);
+            using var inner = RegistryNative.OpenChildNoFollow(h, s, out _);
+            if (inner is null || RegistryNative.SubKeyNames(inner) is not { } deeper) return false;
+            names.AddRange(deeper.Select(d => s + "\\" + d));
+        }
+        return true;
+    }
+
+    private LeftoverItem BlockIfLive(LeftoverItem i, List<LiveInstall> live)
     {
         if (i.Blocked is not null) return i;
+        var here = i.Kind is LeftoverKind.folder or LeftoverKind.file ? FormsOfItem(i.Location) : [];
         foreach (var l in live)
         {
-            if (i.Kind is LeftoverKind.folder or LeftoverKind.file
-                && l.Folders.Any(f => PathSyntax.IsSameOrUnder(f, i.Location) || PathSyntax.IsSameOrUnder(i.Location, f)))
+            if (RegisteredPath.AnySameOrUnder(l.Folders, here) || RegisteredPath.AnySameOrUnder(here, l.Folders))
                 return i with { Blocked = $"지금 설치된 {l.Display}의 폴더와 겹쳐 정리하지 않아요" };
             if (i.IsRegistry && l.NameKeys.Contains(AppNames.Compact(i.Location.Split('\\')[^1])))
                 return i with { Blocked = $"지금 설치된 {l.Display}의 레지스트리 키라 정리하지 않아요" };
@@ -168,19 +246,19 @@ public sealed partial class LeftoverScanner
     }
 
     /// <summary>폴더 항목 · 설치 폴더 안을 실행 파일로 쓰는 서비스 · 드라이버 이름</summary>
-    private List<string> ServicesOf(IReadOnlyList<LeftoverItem> items, string? installLocation)
+    private List<string> ServicesOf(IReadOnlyList<LeftoverItem> items, AppIdentity app)
     {
-        var folders = items.Where(i => i.Kind is LeftoverKind.folder or LeftoverKind.file).Select(i => i.Location).ToList();
-        if (installLocation is not null) folders.Add(installLocation);
+        var folders = items.Where(i => i.Kind is LeftoverKind.folder or LeftoverKind.file).SelectMany(i => FormsOfItem(i.Location)).ToList();
+        folders.AddRange(RegisteredPath.Of(app.InstallLocation).Forms.Where(f => f.Length > 3));
         if (folders.Count == 0) return [];
         IReadOnlyList<ServiceImage> all;
         try { all = _env.Services(); }
         catch (Exception) { return []; }
-        return all.Where(s => folders.Any(s.IsUnder)).Select(s => s.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        // 서비스 등록도 8.3 · 정션 꼴일 수 있다. Windows 폴더 안의 것(대부분)은 풀어 볼 필요가 없다
+        return all.Where(s => folders.Any(s.IsUnder)
+            || !s.IsUnder(windows) && RegisteredPath.Of(s.ImagePath).Forms.Any(f => folders.Any((s with { ImagePath = f }).IsUnder))).Select(s => s.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
-
-    private static string? ValidInstallHint(AppIdentity app) =>
-        app.InstallLocation is { } il && PathSyntax.TryNormalize(il.Trim().Trim('"'), out var n, out _) && n.Length > 3 ? n : null;
 
     /// <summary>
     /// 고장 난 설치: 그 앱의 Uninstall 키가 아직 있고, 제거 명령의 실행 파일(.exe 절대 경로)이 없다.
@@ -249,8 +327,8 @@ public sealed partial class LeftoverScanner
         public readonly IReadOnlyList<string> PublisherKeys;
         public readonly string? ProductCodeCompact;
         public readonly string? InstallLocation;
-        /// <summary>다른 설치된 앱들(이름 후보, 설치 폴더, 표시 이름, 게시자 후보)</summary>
-        public readonly List<(IReadOnlyList<string> Names, string? Install, string Display, IReadOnlyList<string> Publishers)> Others = [];
+        /// <summary>다른 설치된 앱들(이름 후보, 설치 폴더의 모든 꼴, 표시 이름, 게시자 후보)</summary>
+        public readonly List<(IReadOnlyList<string> Names, IReadOnlyList<string> Installs, string Display, IReadOnlyList<string> Publishers)> Others = [];
         public readonly Dictionary<string, Candidate> Candidates = new(StringComparer.OrdinalIgnoreCase);
         public readonly List<LeftoverSkip> Skips = [];
         /// <summary>찾는 중에 본 다른 설치된 앱의 폴더 · 바로가기 · 키(항목으로 보여 주지 않는 것)</summary>
@@ -284,9 +362,8 @@ public sealed partial class LeftoverScanner
         {
             if (source != AppSource.msix && source == App.Source && App.KeyName is not null
                 && string.Equals(key, App.KeyName, StringComparison.OrdinalIgnoreCase)) return;
-            string? install = location is not null && PathSyntax.TryNormalize(location.Trim().Trim('"'), out var path, out _)
-                && path.Length > 3 && !Owner._env.Roots.Any(r => string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase)) ? path : null;
-            Others.Add((AppNames.NameKeys(name, publisher), install, name, AppNames.PublisherKeys(publisher)));
+            var installs = RegisteredPath.Of(location).Forms.Where(p => !Owner.IsRootFolder(p)).ToList();
+            Others.Add((AppNames.NameKeys(name, publisher), installs, name, AppNames.PublisherKeys(publisher)));
         }
 
         public void Skip(string display, string reason)
@@ -318,14 +395,26 @@ public sealed partial class LeftoverScanner
                 if (o.IsRegistry == item.IsRegistry && o.Location.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                     return item with { Blocked = $"안에 다른 설치된 앱({o.App})의 것({o.Display})이 있어 통째로 정리하지 않아요" };
             if (item.Kind != LeftoverKind.folder) return item;
+            var here = Owner.FormsOfItem(item.Location);
             foreach (var o in Others)
-                if (o.Install is { } dir && PathSyntax.IsStrictlyUnder(dir, item.Location) && Directory.Exists(dir))
+                if (o.Installs.Any(dir => here.Any(h => PathSyntax.IsStrictlyUnder(dir, h)) && Directory.Exists(dir)))
                     return item with { Blocked = $"안에 다른 설치된 앱({o.Display})이 설치돼 있어 통째로 정리하지 않아요" };
             return item;
         }
 
-        public string? OtherAppAt(string path) =>
-            Others.FirstOrDefault(o => o.Install is { } dir && PathSyntax.IsSameOrUnder(path, dir)).Display;
+        public string? OtherAppAt(string path)
+        {
+            var forms = RegisteredPath.Of(path).Forms;
+            return Others.FirstOrDefault(o => RegisteredPath.AnySameOrUnder(forms, o.Installs)).Display;
+        }
+
+        /// <summary>이 앱의 것이 아니고 다른 설치된 앱의 이름인 것들(앱 폴더 · 키 바로 아래)에 대한 경고. 없으면 null.</summary>
+        public string? WarnOfOtherApps(IEnumerable<string> childNames)
+        {
+            var apps = childNames.Select(AppNames.Compact).Where(c => !NameKeys.Contains(c)).Select(OtherAppNamed).OfType<string>().Distinct().ToList();
+            return apps.Count == 0 ? null
+                : $"설치된 다른 앱({string.Join(", ", apps.Take(3))}{(apps.Count > 3 ? $" 외 {apps.Count - 3}개" : "")})의 데이터가 안에 있을 수 있어요";
+        }
 
         public bool IsFullAppName(string compact) =>
             compact == AppNames.Compact(App.Name) || compact == AppNames.Compact(AppNames.CleanName(App.Name));
@@ -362,9 +451,10 @@ public sealed partial class LeftoverScanner
         {
             var env = Owner._env;
             // 다른 앱의 설치 폴더를 품고 있으면 함께 쓰는 곳으로 낮춘다
+            var here = Owner.FormsOfItem(c.Location);
             foreach (var o in Others)
             {
-                if (o.Install is not null && (PathSyntax.IsSameOrUnder(o.Install, c.Location) || PathSyntax.IsSameOrUnder(c.Location, o.Install)))
+                if (RegisteredPath.AnySameOrUnder(o.Installs, here) || RegisteredPath.AnySameOrUnder(here, o.Installs))
                 {
                     c = c with { Confidence = LeftoverConfidence.shared, Warning = $"{o.Display}이(가) 이 안에 설치돼 있어요" };
                     break;
@@ -475,8 +565,11 @@ public sealed partial class LeftoverScanner
             // 앱 이름이 게시자 이름과 같으면 그 폴더가 곧 게시자 공용 폴더다 — 같은 게시자의 다른 앱 폴더가 들어 있을 수 있다
             if (ctx.PublisherKeys.Contains(cc))
                 foreach (var g in FileWalker.Children(c.FullPath) ?? [])
+                {
                     if (ctx.SamePublisherAppNamed(AppNames.Compact(g.Name)) is { } sibling)
                         ctx.NoteOtherApp(false, g.FullPath, display + "\\" + g.Name, sibling);
+                    else if (!ctx.NameKeys.Contains(AppNames.Compact(g.Name))) NoteAppsInside(ctx, g, display + "\\" + g.Name, ctx.SamePublisherAppNamed);
+                }
             return;
         }
         if (ctx.PublisherKeys.Contains(cc))
@@ -502,11 +595,14 @@ public sealed partial class LeftoverScanner
                 else if (ctx.OtherAppNamed(gc) is { } other)
                 {
                     ctx.Skip(gd, $"다른 설치된 앱({other})의 것");
+                    continue;
                 }
                 else if (AppNames.IsSimilar(gc, ctx.App.Name, ctx.NameKeys))
                 {
                     AddFile(ctx, root, g, gd, LeftoverConfidence.nameOnly, "게시자 폴더 안 · 이름만 비슷");
                 }
+                // 이 앱의 폴더 안은 연동 데이터일 수 있어 막지 않고 그 폴더에 경고만 단다(AddFile)
+                if (!ctx.NameKeys.Contains(gc)) NoteAppsInside(ctx, g, gd, ctx.OtherAppNamed);
             }
             var others = inner.Where(g => !mine.Contains(g)).Select(g => g.Name).ToList();
             var samePub = ctx.SamePublisherApps().ToList();
@@ -526,6 +622,15 @@ public sealed partial class LeftoverScanner
             AddFile(ctx, root, c, display, LeftoverConfidence.nameOnly, "이름만 비슷 · 다른 앱의 것일 수 있어요");
     }
 
+    /// <summary>게시자 폴더의 하위 폴더(<c>Apps</c> 같은 묶음) 바로 아래에 있는 다른 설치된 앱의 폴더</summary>
+    private static void NoteAppsInside(Context ctx, WalkEntry folder, string display, Func<string, string?> ownerOf)
+    {
+        if (!folder.IsDirectory || folder.IsReparsePoint || folder.IsCloudOrOffline) return;
+        foreach (var g in FileWalker.Children(folder.FullPath) ?? [])
+            if (AppNames.Compact(g.Name) is var name && !ctx.NameKeys.Contains(name) && ownerOf(name) is { } owner)
+                ctx.NoteOtherApp(false, g.FullPath, display + "\\" + g.Name, owner);
+    }
+
     private void ScanShortcutChild(Context ctx, LeftoverRoot root, WalkEntry c, string cc, string display)
     {
         if (c.IsReparsePoint) return;
@@ -542,6 +647,11 @@ public sealed partial class LeftoverScanner
                     foreach (var (link, linkMatch) in links)
                         if (linkMatch is null && OtherAppShortcut(ctx, link) is { } owner)
                             ctx.NoteOtherApp(false, link.FullPath, display + "\\" + link.Name, owner);
+                    // 하위 폴더에 든 다른 앱의 바로가기까지 본다
+                    foreach (var sub in inner.Where(g => g.IsDirectory && !g.IsReparsePoint && !g.IsCloudOrOffline))
+                        foreach (var deep in FileWalker.Walk(sub.FullPath, null, _ => { }))
+                            if (MatchShortcut(ctx, deep) is null && OtherAppShortcut(ctx, deep) is { } deepOwner)
+                                ctx.NoteOtherApp(false, deep.FullPath, display + deep.FullPath[c.FullPath.Length..], deepOwner);
                     foreach (var (link, linkMatch) in links)
                         if (linkMatch is { } m) AddFile(ctx, root, link, display + "\\" + link.Name, m.Confidence, m.Reason, kind: LeftoverKind.shortcut);
                     if (links.Any(g => g.Match is not null) || ctx.NameKeys.Contains(cc))
@@ -599,6 +709,7 @@ public sealed partial class LeftoverScanner
         if (e.IsReparsePoint) { ctx.Skip(display, "정션 · 링크라 따라가지 않음"); return; }
         string leaf = AppNames.Compact(kind == LeftoverKind.shortcut ? Path.GetFileNameWithoutExtension(e.Name) : e.Name);
         if (!ApplyNameEvidence(ctx, leaf, display, ref confidence, ref warning)) return;
+        if (e.IsDirectory && root.Kind == LeftoverRootKind.Data) warning ??= ctx.WarnOfOtherApps((FileWalker.Children(e.FullPath) ?? []).Select(g => g.Name));
         ctx.Add(new Candidate(kind ?? (e.IsDirectory ? LeftoverKind.folder : LeftoverKind.file), path, display, confidence,
             root.RequiresAdmin, root.RequiresAdmin && root.Display.Contains("ProgramData", StringComparison.OrdinalIgnoreCase) && confidence == LeftoverConfidence.exact
                 ? reason + " · 모든 사용자 공용 데이터(다른 사용자 계정도 쓸 수 있어요)" : reason, warning));
@@ -716,6 +827,20 @@ public sealed partial class LeftoverScanner
                 var loc = _env.Registry.Of(key.Scope, key.Relative + "\\" + s);
                 ctx.NoteOtherApp(true, loc.FullPath, loc.Display, sibling);
             }
+            else if (!ctx.NameKeys.Contains(AppNames.Compact(s))) NoteAppKeysInside(ctx, h, s, key, ctx.SamePublisherAppNamed);
+    }
+
+    /// <summary>게시자 키의 하위 키 바로 아래에 있는 다른 설치된 앱의 키</summary>
+    private void NoteAppKeysInside(Context ctx, Microsoft.Win32.SafeHandles.SafeRegistryHandle parent, string sub, RegistryLocation key, Func<string, string?> ownerOf)
+    {
+        using var h = RegistryNative.OpenChildNoFollow(parent, sub, out _);
+        if (h is null || RegistryNative.IsLink(h)) return;
+        foreach (var s in RegistryNative.SubKeyNames(h) ?? [])
+            if (AppNames.Compact(s) is var name && !ctx.NameKeys.Contains(name) && ownerOf(name) is { } owner)
+            {
+                var loc = _env.Registry.Of(key.Scope, key.Relative + "\\" + sub + "\\" + s);
+                ctx.NoteOtherApp(true, loc.FullPath, loc.Display, owner);
+            }
     }
 
     private void ScanPublisherKey(Context ctx, RegistryLocation pub)
@@ -730,6 +855,7 @@ public sealed partial class LeftoverScanner
             string sc = AppNames.Compact(s);
             var loc = _env.Registry.Of(pub.Scope, pub.Relative + "\\" + s);
             if (!ctx.NameKeys.Contains(sc) && ctx.OtherAppNamed(sc) is { } owner) ctx.NoteOtherApp(true, loc.FullPath, loc.Display, owner);
+            else if (!ctx.NameKeys.Contains(sc)) NoteAppKeysInside(ctx, h, s, pub, ctx.OtherAppNamed);
             if (ctx.NameKeys.Contains(sc))
             {
                 AddKey(ctx, loc, LeftoverConfidence.exact, "게시자 \\ 앱 이름 일치");
@@ -798,6 +924,7 @@ public sealed partial class LeftoverScanner
                 return;
             }
             count = RegistryNative.CountEntries(tree);
+            if (confidence == LeftoverConfidence.exact) warning ??= ctx.WarnOfOtherApps(RegistryNative.SubKeyNames(h) ?? []);
         }
         string leaf = AppNames.Compact(loc.Relative.Split('\\')[^1]);
         if (!ApplyNameEvidence(ctx, leaf, loc.Display, ref confidence, ref warning)) return;

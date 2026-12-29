@@ -63,6 +63,12 @@ public sealed record LeftoverItem
     public int FileCount { get; init; }
     /// <summary>레지스트리: 값 수 + 하위 키 수</summary>
     public int ValueCount { get; init; }
+    /// <summary>
+    /// 함께 쓰는 폴더 · 키의 내용 표시(안에 든 이름들의 해시). 확인한 뒤 새 것이 들어왔는지 정리 직전에 견준다. 그 밖의 항목은 null.
+    /// </summary>
+    [JsonIgnore] public string? Contents { get; init; }
+    /// <summary>안을 다 읽지 못함 — 무엇이 함께 옮겨지는지 모르므로 통째로 정리하지 않는다</summary>
+    internal const string UnreadableContents = "?";
 
     [JsonIgnore] public bool IsRegistry => Kind == LeftoverKind.registryKey;
     /// <summary><paramref name="other"/>가 이 폴더 · 키 안에 있는지(자기 자신은 아님). 이 항목을 정리하면 함께 사라진다.</summary>
