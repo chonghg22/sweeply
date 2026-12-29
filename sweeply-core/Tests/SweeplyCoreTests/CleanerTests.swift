@@ -150,11 +150,13 @@ struct LargeFileTests {
     }
 
     /// 홈 전체를 볼 때 빼는 곳은 그 폴더를 바로 골라도 보지 않는다.
-    @Test(arguments: ["Library", "Library/Mail", "Music/Music/Media", "Movies/Tool.app", "Movies/Tool.app/Contents"])
+    @Test(arguments: ["Library", "Library/Mail", "Music/Music/Media", "Movies/Tool.app", "Movies/Tool.app/Contents",
+                      ".Trash", ".hidden/sub"])
     func 빼는_폴더를_바로_고르면_거부한다(folder: String) throws {
         let t = try TempDir()
         let home = try t.dir("home")
-        for rel in ["Library/Mail/big.db", "Music/Music/Media/big.m4a", "Movies/Tool.app/Contents/big.bin"] {
+        for rel in ["Library/Mail/big.db", "Music/Music/Media/big.m4a", "Movies/Tool.app/Contents/big.bin",
+                    ".Trash/big.mov", ".hidden/sub/big.bin"] {
             try t.file("home/" + rel, bytes: 2_000_000)
         }
         #expect(throws: LargeFileScanner.SkippedRootError.self) {
@@ -162,6 +164,18 @@ struct LargeFileTests {
         }
         // 그 위의 보통 폴더는 그대로 살펴본다
         #expect(try LargeFileScanner(home: home, root: home.appendingPathComponent("Movies"), minimumSize: 1_000_000).scan().files.isEmpty)
+    }
+
+    /// 대소문자를 구분하지 않는 볼륨에서 보관함 폴더의 표기만 다른 맥.
+    @Test(arguments: ["", "Music"])
+    func 표기만_다른_빼는_폴더도_훑지_않는다(folder: String) throws {
+        let t = try TempDir()
+        let home = try t.dir("home")
+        try t.file("home/Music/itunes/song.m4a", bytes: 2_000_000)
+        try t.file("home/Music/own.wav", bytes: 2_000_000)
+        try #require(t.exists("home/Music/iTunes"), "대소문자를 구분하지 않는 볼륨이어야 한다")
+        let root = folder.isEmpty ? home : home.appendingPathComponent(folder)
+        #expect(try LargeFileScanner(home: home, root: root, minimumSize: 1_000_000).scan().files.map(\.id) == ["~/Music/own.wav"])
     }
 
     @Test func 고른_파일을_휴지통으로_옮긴다() throws {

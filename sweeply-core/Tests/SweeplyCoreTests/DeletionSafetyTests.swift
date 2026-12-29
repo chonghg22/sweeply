@@ -111,6 +111,17 @@ struct DeletionSafetyTests {
         #expect(google.targets.map { ($0 as NSString).lastPathComponent } == ["other"])
     }
 
+    /// 빼는 캐시 폴더(iCloud · 계정 등)는 이름의 표기가 달라도 뺀다. 나오면 "안전"이라 기본으로 지워진다.
+    @Test func 표기만_다른_빼는_캐시_폴더도_뺀다() throws {
+        let t = try TempDir()
+        try t.file("home/Library/Caches/cloudkit/db")
+        try t.file("home/Library/Caches/com.apple.Bird/db")
+        try t.file("home/Library/Caches/com.example.app/data.bin")
+        let loc = UserLocations(home: t.url.appendingPathComponent("home"), applicationFolders: [])
+        let result = try JunkScanner(locations: loc).scan()
+        #expect(result.items.map(\.id) == ["userCaches:~/Library/Caches/com.example.app"])
+    }
+
     /// Finder 별칭은 심볼릭 링크가 아니라 보통 파일이다. 별칭만 지우고 원본은 그대로 둔다.
     @Test func Finder_별칭은_별칭만_지우거나_옮긴다() throws {
         let t = try TempDir()
